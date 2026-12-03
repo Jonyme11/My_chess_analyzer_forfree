@@ -82,6 +82,15 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
 
           <div>
             <h3 className="font-semibold text-slate-100 text-sm mb-1">
+              Chess Pieces
+            </h3>
+            <p>
+              "Cburnett" piece set by Colin M.L. Burnett, licensed under the GNU GPL v2 or later (as distributed with Lichess's open-source <code className="text-emerald-400">chessground</code>).
+            </p>
+          </div>
+
+          <div>
+            <h3 className="font-semibold text-slate-100 text-sm mb-1">
               Chess Pieces Artwork Attribution
             </h3>
             <p>

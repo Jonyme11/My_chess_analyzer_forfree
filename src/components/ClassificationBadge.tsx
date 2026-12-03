@@ -14,6 +14,39 @@ import {
 import { CLASSIFICATION_META } from '../analysis/classificationConfig';
 import { MoveClassification } from '../analysis/types';
 
+/** The glyph for a classification (shared by badges and the on-board marker). */
+export const ClassificationIcon: React.FC<{ classification: MoveClassification; className?: string }> = ({
+  classification,
+  className = 'w-3.5 h-3.5',
+}) => {
+  const meta = CLASSIFICATION_META[classification] || CLASSIFICATION_META.best;
+  const iconClass = className;
+  switch (meta.iconShape) {
+    case 'gem':
+      return <Diamond className={`${iconClass} fill-current`} />;
+    case 'sparkle':
+      return <Sparkles className={`${iconClass} fill-current`} />;
+    case 'star':
+      return <Star className={`${iconClass} fill-current`} />;
+    case 'double-check':
+      return <CheckCheck className={iconClass} />;
+    case 'check':
+      return <Check className={iconClass} />;
+    case 'book':
+      return <BookOpen className={iconClass} />;
+    case 'question':
+      return <HelpCircle className={iconClass} />;
+    case 'warning':
+      return <AlertTriangle className={iconClass} />;
+    case 'cross':
+      return <X className={`${iconClass} stroke-[3]`} />;
+    case 'target-miss':
+      return <Crosshair className={iconClass} />;
+    default:
+      return <Check className={iconClass} />;
+  }
+};
+
 export interface ClassificationBadgeProps {
   classification: MoveClassification;
   showLabel?: boolean;
@@ -35,33 +68,6 @@ export const ClassificationBadge: React.FC<ClassificationBadgeProps> = ({
 
   const iconClass = iconSizes[size];
 
-  const renderIcon = () => {
-    switch (meta.iconShape) {
-      case 'gem':
-        return <Diamond className={`${iconClass} fill-current`} />;
-      case 'sparkle':
-        return <Sparkles className={`${iconClass} fill-current`} />;
-      case 'star':
-        return <Star className={`${iconClass} fill-current`} />;
-      case 'double-check':
-        return <CheckCheck className={iconClass} />;
-      case 'check':
-        return <Check className={iconClass} />;
-      case 'book':
-        return <BookOpen className={iconClass} />;
-      case 'question':
-        return <HelpCircle className={iconClass} />;
-      case 'warning':
-        return <AlertTriangle className={iconClass} />;
-      case 'cross':
-        return <X className={`${iconClass} stroke-[3]`} />;
-      case 'target-miss':
-        return <Crosshair className={iconClass} />;
-      default:
-        return <Check className={iconClass} />;
-    }
-  };
-
   return (
     <span
       className={`inline-flex items-center gap-1 font-semibold rounded-md border ${meta.badgeBg} ${
@@ -69,7 +75,7 @@ export const ClassificationBadge: React.FC<ClassificationBadgeProps> = ({
       }`}
       title={`${meta.label}: ${meta.description}`}
     >
-      {renderIcon()}
+      <ClassificationIcon classification={classification} className={iconClass} />
       {showLabel && <span>{meta.label}</span>}
     </span>
   );

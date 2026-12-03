@@ -1,10 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Chess, Square } from 'chess.js';
+import { CLASSIFICATION_META } from '../analysis/classificationConfig';
+import { MoveClassification } from '../analysis/types';
+import { ClassificationIcon } from './ClassificationBadge';
+
+// "Cburnett" piece set by Colin M.L. Burnett (GPLv2+), as used by Lichess and Wikipedia.
+import bB from '../assets/pieces/bB.svg';
+import bK from '../assets/pieces/bK.svg';
+import bN from '../assets/pieces/bN.svg';
+import bP from '../assets/pieces/bP.svg';
+import bQ from '../assets/pieces/bQ.svg';
+import bR from '../assets/pieces/bR.svg';
+import wB from '../assets/pieces/wB.svg';
+import wK from '../assets/pieces/wK.svg';
+import wN from '../assets/pieces/wN.svg';
+import wP from '../assets/pieces/wP.svg';
+import wQ from '../assets/pieces/wQ.svg';
+import wR from '../assets/pieces/wR.svg';
 
 export interface ChessBoardProps {
   fen: string;
   orientation?: 'white' | 'black';
   lastMove?: { from: string; to: string } | null;
+  /** Classification of the last move, shown as a marker on its destination square. */
+  lastMoveClassification?: MoveClassification;
+  /** FEN before the last move; when the board steps forward from it, the move is animated. */
+  previousFen?: string;
   bestMoveUci?: string;
   showBestMoveArrow?: boolean;
   onMoveClick?: (from: string, to: string) => void;
@@ -12,188 +33,45 @@ export interface ChessBoardProps {
   onSwipePrev?: () => void;
 }
 
-// Open-source high-contrast Staunton SVG vector pieces (CC BY-SA 3.0 / Public Domain)
-const PIECE_SVGS: Record<string, React.ReactNode> = {
-  // White pieces (cream/white with deep slate stroke and crisp detail)
-  P: (
-    <g className="piece-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.35)]">
-      <path
-        d="M22 9c-2.4 0-4.3 1.9-4.3 4.2 0 .9.3 1.8.8 2.5C17 17 15.5 19.2 15.5 21.8c0 2.2 1 4.1 2.6 5.4-3.2 1.1-7.9 6-7.9 14.3h23.6c0-8.3-4.7-13.2-7.9-14.3 1.6-1.3 2.6-3.2 2.6-5.4 0-2.6-1.5-4.8-3-6.1.5-.7.8-1.6.8-2.5 0-2.3-1.9-4.2-4.3-4.2z"
-        fill="#ffffff"
-        stroke="#1e293b"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M12.5 40.5h19" stroke="#ffffff" strokeWidth="1.6" />
-    </g>
-  ),
-  N: (
-    <g className="piece-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.35)]">
-      <path
-        d="M22 9.5c-3.8 0-6.5 2.7-6.5 6.5 0 1.6.5 3.2 1.6 4.8L13.5 26.8c-1.1 2.2-2.2 3.3-2.2 5.5 0 2.2 1.1 3.3 3.3 3.3h2.2l-1.1 5.5h18.5l-.5-3.8c2.2-.5 4.9-2.7 6-6 1.6-4.9 1.1-10.9-3.3-14.7-2.7-2.2-6-3.3-9.8-3.3z"
-        fill="#ffffff"
-        stroke="#1e293b"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="20" cy="16" r="1.5" fill="#1e293b" />
-      <path d="M14.5 40.5h17.5" stroke="#1e293b" strokeWidth="1.5" />
-    </g>
-  ),
-  B: (
-    <g className="piece-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.35)]">
-      <path
-        d="M22 7.5c-3.3 0-5.5 3.3-5.5 6.6 0 2.2 1.6 4.4 3.3 5.5-2.2 1.6-4.4 4.9-4.4 8.8 0 3.3 2.2 6 5.5 7.7l-2.2 5.5h13.2l-2.2-5.5c3.3-1.7 5.5-4.4 5.5-7.7 0-3.9-2.2-7.2-4.4-8.8 1.7-1.1 3.3-3.3 3.3-5.5 0-3.3-2.2-6.6-5.5-6.6z"
-        fill="#ffffff"
-        stroke="#1e293b"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="22" cy="6.5" r="1.6" fill="#ffffff" stroke="#1e293b" strokeWidth="1.3" />
-      <path d="M18.5 18.5l7 4.5M25.5 18.5l-7 4.5M14.5 40.5h15" stroke="#1e293b" strokeWidth="1.4" />
-    </g>
-  ),
-  R: (
-    <g className="piece-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.35)]">
-      <path
-        d="M12 37l2.2-17.6h15.4L32 37H12zM11.5 17.5l1.6-4.4h4.4l1.1 3.3h3.3l1.1-3.3h4.4l1.6 4.4H11.5z"
-        fill="#ffffff"
-        stroke="#1e293b"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M9.5 38h25v3.5H9.5z" fill="#ffffff" stroke="#1e293b" strokeWidth="1.6" />
-    </g>
-  ),
-  Q: (
-    <g className="piece-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.35)]">
-      <path
-        d="M10.5 15.5l3.3 14.3h16.4l3.3-14.3-6 6.6-6-9.9-6 9.9L10.5 15.5z"
-        fill="#ffffff"
-        stroke="#1e293b"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M11.5 34h21v4.5h-21zM9.5 39.5h25v2.5H9.5z" fill="#ffffff" stroke="#1e293b" strokeWidth="1.6" />
-      <circle cx="10.5" cy="14.5" r="1.6" fill="#ffffff" stroke="#1e293b" strokeWidth="1.3" />
-      <circle cx="16.5" cy="11.5" r="1.6" fill="#ffffff" stroke="#1e293b" strokeWidth="1.3" />
-      <circle cx="22" cy="10.5" r="1.6" fill="#ffffff" stroke="#1e293b" strokeWidth="1.3" />
-      <circle cx="27.5" cy="11.5" r="1.6" fill="#ffffff" stroke="#1e293b" strokeWidth="1.3" />
-      <circle cx="33.5" cy="14.5" r="1.6" fill="#ffffff" stroke="#1e293b" strokeWidth="1.3" />
-    </g>
-  ),
-  K: (
-    <g className="piece-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.35)]">
-      <path d="M22 5.5v6.5M18.5 8.8h7" stroke="#1e293b" strokeWidth="2.2" strokeLinecap="round" />
-      <path
-        d="M13.5 17.5c0 4.4 2.2 8.8 4.4 10.5-2.2 1.7-4.4 4.4-4.4 8.3h17c0-3.9-2.2-6.6-4.4-8.3 2.2-1.7 4.4-6.1 4.4-10.5 0-4.4-3.9-6.6-8.5-6.6s-8.5 2.2-8.5 6.6z"
-        fill="#ffffff"
-        stroke="#1e293b"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M11.5 37.5h21v3.5h-21z" fill="#ffffff" stroke="#1e293b" strokeWidth="1.6" />
-    </g>
-  ),
-
-  // Black pieces (charcoal slate with crisp light ivory stroke)
-  p: (
-    <g className="piece-black drop-shadow-[0_2px_3px_rgba(0,0,0,0.4)]">
-      <path
-        d="M22 9c-2.4 0-4.3 1.9-4.3 4.2 0 .9.3 1.8.8 2.5C17 17 15.5 19.2 15.5 21.8c0 2.2 1 4.1 2.6 5.4-3.2 1.1-7.9 6-7.9 14.3h23.6c0-8.3-4.7-13.2-7.9-14.3 1.6-1.3 2.6-3.2 2.6-5.4 0-2.6-1.5-4.8-3-6.1.5-.7.8-1.6.8-2.5 0-2.3-1.9-4.2-4.3-4.2z"
-        fill="#262626"
-        stroke="#f1f5f9"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </g>
-  ),
-  n: (
-    <g className="piece-black drop-shadow-[0_2px_3px_rgba(0,0,0,0.4)]">
-      <path
-        d="M22 9.5c-3.8 0-6.5 2.7-6.5 6.5 0 1.6.5 3.2 1.6 4.8L13.5 26.8c-1.1 2.2-2.2 3.3-2.2 5.5 0 2.2 1.1 3.3 3.3 3.3h2.2l-1.1 5.5h18.5l-.5-3.8c2.2-.5 4.9-2.7 6-6 1.6-4.9 1.1-10.9-3.3-14.7-2.7-2.2-6-3.3-9.8-3.3z"
-        fill="#262626"
-        stroke="#f1f5f9"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="20" cy="16" r="1.5" fill="#f1f5f9" />
-      <path d="M14.5 40.5h17.5" stroke="#f1f5f9" strokeWidth="1.5" />
-    </g>
-  ),
-  b: (
-    <g className="piece-black drop-shadow-[0_2px_3px_rgba(0,0,0,0.4)]">
-      <path
-        d="M22 7.5c-3.3 0-5.5 3.3-5.5 6.6 0 2.2 1.6 4.4 3.3 5.5-2.2 1.6-4.4 4.9-4.4 8.8 0 3.3 2.2 6 5.5 7.7l-2.2 5.5h13.2l-2.2-5.5c3.3-1.7 5.5-4.4 5.5-7.7 0-3.9-2.2-7.2-4.4-8.8 1.7-1.1 3.3-3.3 3.3-5.5 0-3.3-2.2-6.6-5.5-6.6z"
-        fill="#262626"
-        stroke="#f1f5f9"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="22" cy="6.5" r="1.6" fill="#262626" stroke="#f1f5f9" strokeWidth="1.3" />
-      <path d="M18.5 18.5l7 4.5M25.5 18.5l-7 4.5M14.5 40.5h15" stroke="#f1f5f9" strokeWidth="1.4" />
-    </g>
-  ),
-  r: (
-    <g className="piece-black drop-shadow-[0_2px_3px_rgba(0,0,0,0.4)]">
-      <path
-        d="M12 37l2.2-17.6h15.4L32 37H12zM11.5 17.5l1.6-4.4h4.4l1.1 3.3h3.3l1.1-3.3h4.4l1.6 4.4H11.5z"
-        fill="#262626"
-        stroke="#f1f5f9"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M9.5 38h25v3.5H9.5z" fill="#262626" stroke="#f1f5f9" strokeWidth="1.6" />
-    </g>
-  ),
-  q: (
-    <g className="piece-black drop-shadow-[0_2px_3px_rgba(0,0,0,0.4)]">
-      <path
-        d="M10.5 15.5l3.3 14.3h16.4l3.3-14.3-6 6.6-6-9.9-6 9.9L10.5 15.5z"
-        fill="#262626"
-        stroke="#f1f5f9"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M11.5 34h21v4.5h-21zM9.5 39.5h25v2.5H9.5z" fill="#262626" stroke="#f1f5f9" strokeWidth="1.6" />
-      <circle cx="10.5" cy="14.5" r="1.6" fill="#262626" stroke="#f1f5f9" strokeWidth="1.3" />
-      <circle cx="16.5" cy="11.5" r="1.6" fill="#262626" stroke="#f1f5f9" strokeWidth="1.3" />
-      <circle cx="22" cy="10.5" r="1.6" fill="#262626" stroke="#f1f5f9" strokeWidth="1.3" />
-      <circle cx="27.5" cy="11.5" r="1.6" fill="#262626" stroke="#f1f5f9" strokeWidth="1.3" />
-      <circle cx="33.5" cy="14.5" r="1.6" fill="#262626" stroke="#f1f5f9" strokeWidth="1.3" />
-    </g>
-  ),
-  k: (
-    <g className="piece-black drop-shadow-[0_2px_3px_rgba(0,0,0,0.4)]">
-      <path d="M22 5.5v6.5M18.5 8.8h7" stroke="#f1f5f9" strokeWidth="2.2" strokeLinecap="round" />
-      <path
-        d="M13.5 17.5c0 4.4 2.2 8.8 4.4 10.5-2.2 1.7-4.4 4.4-4.4 8.3h17c0-3.9-2.2-6.6-4.4-8.3 2.2-1.7 4.4-6.1 4.4-10.5 0-4.4-3.9-6.6-8.5-6.6s-8.5 2.2-8.5 6.6z"
-        fill="#262626"
-        stroke="#f1f5f9"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M11.5 37.5h21v3.5h-21z" fill="#262626" stroke="#f1f5f9" strokeWidth="1.6" />
-    </g>
-  ),
+const PIECE_IMAGES: Record<string, string> = {
+  P: wP, N: wN, B: wB, R: wR, Q: wQ, K: wK,
+  p: bP, n: bN, b: bB, r: bR, q: bQ, k: bK,
 };
+
+const PIECE_NAMES: Record<string, string> = {
+  p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king',
+};
+
+// Classic green board palette
+const LIGHT_SQUARE = '#ebecd0';
+const DARK_SQUARE = '#739552';
+const HIGHLIGHT = 'rgba(255, 255, 51, 0.5)';
+const SELECTED = 'rgba(255, 255, 51, 0.65)';
+
+function parseBoard(fen: string): Record<string, string> {
+  const layout: Record<string, string> = {};
+  const rows = fen.split(' ')[0].split('/');
+  for (let r = 0; r < 8; r++) {
+    const rank = 8 - r;
+    let fileIdx = 0;
+    for (const ch of rows[r] || '') {
+      if (/\d/.test(ch)) {
+        fileIdx += parseInt(ch, 10);
+      } else {
+        layout[`${String.fromCharCode(97 + fileIdx)}${rank}`] = ch;
+        fileIdx++;
+      }
+    }
+  }
+  return layout;
+}
 
 export const ChessBoard: React.FC<ChessBoardProps> = ({
   fen,
   orientation = 'white',
   lastMove,
+  lastMoveClassification,
+  previousFen,
   bestMoveUci,
   showBestMoveArrow = false,
   onMoveClick,
@@ -203,37 +81,33 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [legalTargets, setLegalTargets] = useState<{ to: string; isCapture: boolean }[]>([]);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  // Animate only when stepping forward exactly one move (not on jumps or going back).
+  // Decided once per position, so later re-renders of the same position keep the animation.
+  const animation = useRef<{ fen: string; animate: boolean }>({ fen: '', animate: false });
+  if (animation.current.fen !== fen) {
+    animation.current = {
+      fen,
+      animate: !!lastMove && !!previousFen && animation.current.fen === previousFen,
+    };
+  }
+  const shouldAnimate = animation.current.animate;
 
-  // Clear any piece selection when the displayed position changes.
   useEffect(() => {
+    // Clear any piece selection when the displayed position changes.
     setSelectedSquare(null);
     setLegalTargets([]);
   }, [fen]);
 
   const files = orientation === 'white' ? ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] : ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'];
   const ranks = orientation === 'white' ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
+  const boardLayout = parseBoard(fen);
 
-  // Parse FEN into 8x8 grid
-  const boardLayout: Record<string, string> = {};
-  const [boardFen] = fen.split(' ');
-  const fenRows = boardFen.split('/');
+  const squareIndex = (sq: string) => ({
+    col: files.indexOf(sq[0]),
+    row: ranks.indexOf(parseInt(sq[1], 10)),
+  });
 
-  for (let r = 0; r < 8; r++) {
-    const rankNum = 8 - r;
-    const rowStr = fenRows[r];
-    let fileIdx = 0;
-    for (const char of rowStr) {
-      if (/\d/.test(char)) {
-        fileIdx += parseInt(char, 10);
-      } else {
-        const fileLetter = String.fromCharCode('a'.charCodeAt(0) + fileIdx);
-        boardLayout[`${fileLetter}${rankNum}`] = char;
-        fileIdx++;
-      }
-    }
-  }
-
-  // Handle square tap/click for interactive exploration
+  // Handle square tap/click: shows legal moves for the tapped piece
   const handleSquareClick = (sq: string) => {
     if (selectedSquare) {
       if (selectedSquare === sq) {
@@ -241,9 +115,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         setLegalTargets([]);
         return;
       }
-
-      const isTarget = legalTargets.some((t) => t.to === sq);
-      if (isTarget) {
+      if (legalTargets.some((t) => t.to === sq)) {
         onMoveClick?.(selectedSquare, sq);
         setSelectedSquare(null);
         setLegalTargets([]);
@@ -251,18 +123,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       }
     }
 
-    const piece = boardLayout[sq];
-    if (piece) {
+    if (boardLayout[sq]) {
       try {
-        const chess = new Chess(fen);
-        const moves = chess.moves({ square: sq as Square, verbose: true });
+        const moves = new Chess(fen).moves({ square: sq as Square, verbose: true });
         setSelectedSquare(sq as Square);
-        setLegalTargets(
-          moves.map((m) => ({
-            to: m.to,
-            isCapture: !!m.captured,
-          }))
-        );
+        setLegalTargets(moves.map((m) => ({ to: m.to, isCapture: !!m.captured })));
       } catch {
         setSelectedSquare(null);
         setLegalTargets([]);
@@ -289,45 +154,38 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     else onSwipeNext?.();
   };
 
-  // Compute SVG arrow coordinates for best move
-  let arrowCoordinates: { x1: number; y1: number; x2: number; y2: number } | null = null;
+  // Best-move arrow geometry (board is a 100x100 viewBox, 12.5 per square)
+  let arrow: { x1: number; y1: number; x2: number; y2: number } | null = null;
   if (showBestMoveArrow && bestMoveUci && bestMoveUci.length >= 4) {
-    const fromFile = bestMoveUci[0];
-    const fromRank = parseInt(bestMoveUci[1], 10);
-    const toFile = bestMoveUci[2];
-    const toRank = parseInt(bestMoveUci[3], 10);
-
-    const getCoord = (file: string, rank: number) => {
-      const fileIndex = files.indexOf(file);
-      const rankIndex = ranks.indexOf(rank);
-      if (fileIndex === -1 || rankIndex === -1) return null;
-      return {
-        x: fileIndex * 12.5 + 6.25,
-        y: rankIndex * 12.5 + 6.25,
-      };
-    };
-
-    const fromCoord = getCoord(fromFile, fromRank);
-    const toCoord = getCoord(toFile, toRank);
-    if (fromCoord && toCoord) {
-      arrowCoordinates = {
-        x1: fromCoord.x,
-        y1: fromCoord.y,
-        x2: toCoord.x,
-        y2: toCoord.y,
-      };
+    const from = squareIndex(bestMoveUci.slice(0, 2));
+    const to = squareIndex(bestMoveUci.slice(2, 4));
+    if (from.col >= 0 && from.row >= 0 && to.col >= 0 && to.row >= 0) {
+      const cx = (c: number) => c * 12.5 + 6.25;
+      const x1 = cx(from.col);
+      const y1 = cx(from.row);
+      const x2 = cx(to.col);
+      const y2 = cx(to.row);
+      // Stop the shaft short so the arrowhead tip lands in the middle of the target square.
+      const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+      const shorten = 3.2;
+      arrow = { x1, y1, x2: x2 - ((x2 - x1) / len) * shorten, y2: y2 - ((y2 - y1) / len) * shorten };
     }
   }
 
-  // Classic polished Green & Cream palette (Original hex values)
-  // Light: #ebecd0 (warm cream ivory)
-  // Dark:  #779952 (classic forest sage green)
-  // Last Move: #baca44 (warm lime chartreuse tint)
-  // Selected:  #f7e059 (sun gold tint)
+  // Slide offset for the moved piece, in units of its own size (= one square)
+  let slide: { dx: number; dy: number } | null = null;
+  if (shouldAnimate && lastMove) {
+    const from = squareIndex(lastMove.from);
+    const to = squareIndex(lastMove.to);
+    slide = { dx: (from.col - to.col) * 100, dy: (from.row - to.row) * 100 };
+  }
+
+  const markerMeta = lastMoveClassification ? CLASSIFICATION_META[lastMoveClassification] : null;
 
   return (
     <div
-      className="relative w-full aspect-square mx-auto select-none rounded-xl overflow-hidden shadow-2xl bg-[#779952]"
+      className="relative w-full aspect-square mx-auto select-none rounded-md overflow-hidden shadow-2xl"
+      style={{ backgroundColor: DARK_SQUARE }}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
@@ -337,73 +195,90 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const sq = `${file}${rank}`;
             const isLight = (rIdx + fIdx) % 2 === 0;
             const piece = boardLayout[sq];
-            const isLastMoveFrom = lastMove?.from === sq;
-            const isLastMoveTo = lastMove?.to === sq;
+            const isLastMove = lastMove?.from === sq || lastMove?.to === sq;
+            const isMoveTarget = lastMove?.to === sq;
             const isSelected = selectedSquare === sq;
             const targetInfo = legalTargets.find((t) => t.to === sq);
-
-            // Base square colors
-            let bgHex = isLight ? '#ebecd0' : '#779952';
-
-            // Highlights
-            if (isLastMoveFrom || isLastMoveTo) {
-              bgHex = isLight ? '#ced882' : '#9bb040';
-            }
-
-            if (isSelected) {
-              bgHex = isLight ? '#f9e776' : '#c8b634';
-            }
-
-            // Alternating contrast color for coordinates inside corner squares
-            const coordColor = isLight ? '#779952' : '#ebecd0';
+            const coordColor = isLight ? DARK_SQUARE : LIGHT_SQUARE;
+            const isSliding = isMoveTarget && slide && piece;
 
             return (
               <div
                 key={sq}
                 onClick={() => handleSquareClick(sq)}
-                style={{ backgroundColor: bgHex }}
-                className="relative flex items-center justify-center cursor-pointer transition-colors duration-150"
+                style={{
+                  backgroundColor: isLight ? LIGHT_SQUARE : DARK_SQUARE,
+                  // The square with the arriving piece (or the marker) must paint above its neighbours.
+                  zIndex: isMoveTarget ? 3 : undefined,
+                }}
+                className="relative cursor-pointer"
                 data-square={sq}
-                aria-label={piece ? `${sq} ${piece}` : sq}
+                aria-label={piece ? `${sq} ${piece === piece.toUpperCase() ? 'white' : 'black'} ${PIECE_NAMES[piece.toLowerCase()]}` : sq}
               >
-                {/* Coordinates inside squares */}
-                {/* File coordinate on bottom rank (bottom-right) */}
-                {rIdx === 7 && (
-                  <span
-                    style={{ color: coordColor }}
-                    className="absolute bottom-0.5 right-1.5 font-bold text-[10px] sm:text-[11px] select-none pointer-events-none leading-none"
-                  >
-                    {file}
-                  </span>
+                {/* Last-move / selection highlight */}
+                {(isLastMove || isSelected) && (
+                  <div className="absolute inset-0 pointer-events-none" style={{ backgroundColor: isSelected ? SELECTED : HIGHLIGHT }} />
                 )}
-                {/* Rank coordinate on first column (top-left) */}
+
+                {/* Coordinates: ranks on the left edge, files on the bottom edge */}
                 {fIdx === 0 && (
                   <span
                     style={{ color: coordColor }}
-                    className="absolute top-1 left-1.5 font-bold text-[10px] sm:text-[11px] select-none pointer-events-none leading-none"
+                    className="absolute top-[3%] left-[5%] font-bold text-[clamp(8px,2.2vw,13px)] leading-none pointer-events-none"
                   >
                     {rank}
                   </span>
                 )}
-
-                {/* Quiet Move Target Dot */}
-                {targetInfo && !targetInfo.isCapture && !piece && (
-                  <div className="absolute z-10 w-3.5 h-3.5 rounded-full bg-slate-900/25 pointer-events-none shadow-xs" />
-                )}
-
-                {/* Capture Move Target Ring */}
-                {targetInfo && (targetInfo.isCapture || piece) && (
-                  <div className="absolute z-10 w-[84%] h-[84%] rounded-full border-4 border-slate-900/30 pointer-events-none" />
-                )}
-
-                {/* Staunton Piece SVG with ~150ms movement animation and ~90% square size */}
-                {piece && (
-                  <svg
-                    viewBox="0 0 44 44"
-                    className="w-[90%] h-[90%] z-2 transition-all duration-150 ease-out active:scale-95 pointer-events-none"
+                {rIdx === 7 && (
+                  <span
+                    style={{ color: coordColor }}
+                    className="absolute bottom-[3%] right-[6%] font-bold text-[clamp(8px,2.2vw,13px)] leading-none pointer-events-none"
                   >
-                    {PIECE_SVGS[piece]}
-                  </svg>
+                    {file}
+                  </span>
+                )}
+
+                {piece && (
+                  <img
+                    // Re-mount on each new position so the slide animation restarts.
+                    key={isSliding ? `slide-${fen}` : 'static'}
+                    src={PIECE_IMAGES[piece]}
+                    alt=""
+                    draggable={false}
+                    className={`absolute inset-0 w-full h-full pointer-events-none ${isSliding ? 'piece-slide' : ''}`}
+                    style={
+                      isSliding && slide
+                        ? ({ '--slide-x': `${slide.dx}%`, '--slide-y': `${slide.dy}%` } as React.CSSProperties)
+                        : undefined
+                    }
+                  />
+                )}
+
+                {/* Legal move hints */}
+                {targetInfo && !piece && (
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <div className="w-[32%] h-[32%] rounded-full bg-black/15" />
+                  </div>
+                )}
+                {targetInfo && piece && (
+                  <div className="absolute inset-0 rounded-full border-[6px] sm:border-[7px] border-black/15 pointer-events-none" />
+                )}
+
+                {/* Move quality marker (top-right corner of the destination square) */}
+                {isMoveTarget && markerMeta && lastMoveClassification && (
+                  <span
+                    key={`marker-${fen}`}
+                    className="move-marker absolute w-[44%] h-[44%] rounded-full flex items-center justify-center text-white shadow-md ring-2 ring-white/90 pointer-events-none z-10"
+                    style={{
+                      backgroundColor: markerMeta.color,
+                      // Overhang the corner like chess.com, except at the board edge where it would be clipped.
+                      top: rIdx === 0 ? '2%' : '-14%',
+                      right: fIdx === 7 ? '2%' : '-14%',
+                    }}
+                    title={markerMeta.label}
+                  >
+                    <ClassificationIcon classification={lastMoveClassification} className="w-[62%] h-[62%]" />
+                  </span>
                 )}
               </div>
             );
@@ -411,34 +286,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         )}
       </div>
 
-      {/* SVG Best Move Arrow Overlay */}
-      {arrowCoordinates && (
-        <svg
-          viewBox="0 0 100 100"
-          className="absolute inset-0 w-full h-full pointer-events-none z-20"
-        >
+      {/* Best move arrow */}
+      {arrow && (
+        <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none z-20">
           <defs>
-            <marker
-              id="best-arrow-head"
-              markerWidth="4"
-              markerHeight="4"
-              refX="2"
-              refY="2"
-              orient="auto"
-            >
-              <polygon points="0 0, 4 2, 0 4" fill="#06b6d4" />
+            <marker id="best-arrow-head" markerWidth="3" markerHeight="3" refX="0.6" refY="1.5" orient="auto" markerUnits="strokeWidth">
+              <polygon points="0 0, 3 1.5, 0 3" fill="rgba(255, 170, 0, 0.85)" />
             </marker>
           </defs>
           <line
-            x1={arrowCoordinates.x1}
-            y1={arrowCoordinates.y1}
-            x2={arrowCoordinates.x2}
-            y2={arrowCoordinates.y2}
-            stroke="#06b6d4"
-            strokeWidth="3.2"
-            strokeLinecap="round"
+            x1={arrow.x1}
+            y1={arrow.y1}
+            x2={arrow.x2}
+            y2={arrow.y2}
+            stroke="rgba(255, 170, 0, 0.85)"
+            strokeWidth="2.4"
             markerEnd="url(#best-arrow-head)"
-            opacity="0.9"
           />
         </svg>
       )}

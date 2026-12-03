@@ -506,6 +506,8 @@ export default function App() {
                   fen={currentFen}
                   orientation={boardOrientation}
                   lastMove={lastMoveHighlight}
+                  lastMoveClassification={currentMove?.classification}
+                  previousFen={currentMove?.fenBefore}
                   bestMoveUci={currentEval?.bestMoveUci}
                   showBestMoveArrow={showBestMoveArrow}
                   onSwipeNext={() => userSelectPly(currentPly + 1)}
