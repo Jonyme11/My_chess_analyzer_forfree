@@ -28,7 +28,7 @@ export const PWAInstallButton: React.FC = () => {
       <>
         <button
           onClick={() => setShowIOSGuide(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-slate-50 transition-colors cursor-pointer"
           title="Install on iOS"
         >
           <Share2 className="w-3 h-3 text-emerald-400" />
@@ -42,7 +42,7 @@ export const PWAInstallButton: React.FC = () => {
                 <h3 className="font-semibold text-sm">Install on iPhone / iPad</h3>
                 <button
                   onClick={() => setShowIOSGuide(false)}
-                  className="p-1 text-slate-400 hover:text-white rounded-md"
+                  className="p-1 text-slate-400 hover:text-slate-50 rounded-md"
                 >
                   <X className="w-4 h-4" />
                 </button>

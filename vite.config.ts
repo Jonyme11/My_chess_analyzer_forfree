@@ -40,7 +40,7 @@ export default defineConfig(() => {
       },
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['apple-touch-icon.png', 'icon.svg', 'stockfish.js'],
+        includeAssets: ['apple-touch-icon.png', 'icon.svg', 'stockfish.js', 'stockfish.wasm'],
         manifest: {
           id: '/',
           name: 'Review Lens - Chess Game Review',
@@ -73,12 +73,15 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          // Precache the engine (stockfish.js + .wasm) so analysis works offline.
+          // The 3 MB ASM fallback and the duplicate lite wasm are fetched on demand only.
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,wasm}'],
+          globIgnores: ['**/stockfish-19-asm.js', '**/stockfish-19-lite-single.wasm'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          // A dev service worker caches stale modules and confuses local development.
+          enabled: false,
         },
       }),
     ],

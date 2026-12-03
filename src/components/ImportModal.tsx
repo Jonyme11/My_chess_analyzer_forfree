@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ChevronDown,
@@ -49,21 +49,52 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const readPgnFile = (file: File) => {
+    setFileError(null);
+    if (file.size > 5 * 1024 * 1024) {
+      setFileError('That file is too large (max 5 MB). Only the first game of a PGN file is reviewed.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (event) => {
-      const content = event.target?.result as string;
-      if (content) {
+      const content = event.target?.result;
+      if (typeof content === 'string' && content.trim()) {
         onAnalyzePgn(content, depth, allowUnfinished);
+      } else {
+        setFileError('The selected file is empty.');
       }
     };
+    reader.onerror = () => setFileError('Could not read the selected file.');
     reader.readAsText(file);
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset so choosing the same file again still triggers onChange.
+    e.target.value = '';
+    if (file) readPgnFile(file);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) readPgnFile(file);
   };
 
   const handleSearchChessCom = async () => {
@@ -81,10 +112,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
       setLoadedArchivesResult(result);
       setGamesList(result.latestMonthGames);
-      setCurrentArchiveIndex(result.archives.length - 1);
+      setCurrentArchiveIndex(result.loadedArchiveIndex);
 
-      if (result.latestMonthGames.length === 0) {
-        setFetchError(`No finished games found in the latest month for "${username}".`);
+      if (result.archives.length === 0) {
+        setFetchError(`"${result.username}" has no games on Chess.com yet.`);
+      } else if (result.latestMonthGames.length === 0) {
+        setFetchError(
+          `No finished standard games found in recent months for "${result.username}". Try loading older months.`
+        );
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -102,6 +137,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     if (!olderArchiveUrl) return;
 
     setIsLoadingOlder(true);
+    setFetchError(null);
     try {
       const olderGames = await fetchMonthArchive(olderArchiveUrl, (step) => {
         setUserStepProgress(step);
@@ -109,6 +145,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
       setGamesList((prev) => [...prev, ...olderGames]);
       setCurrentArchiveIndex(nextIdx);
+      if (olderGames.length === 0) {
+        setFetchError(`No finished standard games in ${olderArchiveUrl.split('/').slice(-2).join('/')}.`);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setFetchError(`Could not load older archive: ${msg}`);
@@ -119,12 +158,20 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Import chess game"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="flex flex-col w-full max-w-xl max-h-[90vh] rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl text-slate-100 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-800 bg-slate-900/90">
           <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <h2 className="text-base font-bold text-slate-50 flex items-center gap-2">
               <span>Import Chess Game</span>
               <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                 Stockfish 19 Review
@@ -136,7 +183,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            aria-label="Close"
+            className="p-1 text-slate-400 hover:text-slate-50 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -148,7 +196,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             onClick={() => setActiveTab('sample')}
             className={`flex-1 py-1.5 px-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
               activeTab === 'sample'
-                ? 'bg-slate-800 text-white shadow-xs'
+                ? 'bg-slate-800 text-slate-50 shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -159,7 +207,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             onClick={() => setActiveTab('paste')}
             className={`flex-1 py-1.5 px-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
               activeTab === 'paste'
-                ? 'bg-slate-800 text-white shadow-xs'
+                ? 'bg-slate-800 text-slate-50 shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -170,7 +218,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             onClick={() => setActiveTab('upload')}
             className={`flex-1 py-1.5 px-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
               activeTab === 'upload'
-                ? 'bg-slate-800 text-white shadow-xs'
+                ? 'bg-slate-800 text-slate-50 shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -181,7 +229,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             onClick={() => setActiveTab('chesscom')}
             className={`flex-1 py-1.5 px-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
               activeTab === 'chesscom'
-                ? 'bg-slate-800 text-white shadow-xs'
+                ? 'bg-slate-800 text-slate-50 shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -196,7 +244,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-800/50 border border-slate-700/50 text-xs">
             <div>
               <span className="font-semibold text-slate-200">Engine Depth</span>
-              <p className="text-[11px] text-slate-400">Default 14 (recommended on mobile)</p>
+              <p className="text-[11px] text-slate-400">Higher is stronger but slower. 14 is a good default on phones</p>
             </div>
             <select
               value={depth}
@@ -220,13 +268,15 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               </div>
               <div className="grid gap-2.5">
                 {SAMPLE_GAMES.map((game) => (
-                  <div
+                  <button
+                    type="button"
                     key={game.id}
                     onClick={() => onAnalyzePgn(game.pgn, depth, true)}
-                    className="p-3 rounded-xl bg-slate-800/60 border border-slate-700 hover:border-emerald-500/70 hover:bg-slate-800 cursor-pointer transition-all flex flex-col gap-1 group"
+                    disabled={isAnalyzing}
+                    className="text-left p-3 rounded-xl bg-slate-800/60 border border-slate-700 hover:border-emerald-500/70 hover:bg-slate-800 cursor-pointer transition-all flex flex-col gap-1 group"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs text-white group-hover:text-emerald-400 transition-colors">
+                      <span className="font-bold text-xs text-slate-50 group-hover:text-emerald-400 transition-colors">
                         {game.title}
                       </span>
                       <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-900 text-slate-300">
@@ -241,7 +291,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     <p className="text-[11px] text-slate-400 line-clamp-2 mt-0.5">
                       {game.description}
                     </p>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -287,8 +337,24 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           {activeTab === 'upload' && (
             <div className="space-y-4">
               <div
+                role="button"
+                tabIndex={0}
                 onClick={() => fileInputRef.current?.click()}
-                className="p-8 rounded-2xl border-2 border-dashed border-slate-700 hover:border-emerald-500/80 bg-slate-950/50 hover:bg-slate-900/50 cursor-pointer transition-all flex flex-col items-center justify-center text-center gap-2 group"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragOver(true);
+                }}
+                onDragLeave={() => setIsDragOver(false)}
+                onDrop={handleDrop}
+                className={`p-8 rounded-2xl border-2 border-dashed hover:border-emerald-500/80 bg-slate-950/50 hover:bg-slate-900/50 cursor-pointer transition-all flex flex-col items-center justify-center text-center gap-2 group ${
+                  isDragOver ? 'border-emerald-500' : 'border-slate-700'
+                }`}
               >
                 <UploadCloud className="w-10 h-10 text-slate-500 group-hover:text-emerald-400 transition-colors" />
                 <span className="font-semibold text-xs text-slate-200">
@@ -305,6 +371,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   className="hidden"
                 />
               </div>
+
+              {fileError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{fileError}</span>
+                </div>
+              )}
 
               <div className="p-3 rounded-xl bg-slate-800/40 border border-slate-700/50 text-[11px] text-slate-400 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -376,22 +449,24 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               )}
 
               {/* Loaded Games List */}
-              {!isSearchingUser && gamesList.length > 0 && (
+              {!isSearchingUser && loadedArchivesResult && loadedArchivesResult.archives.length > 0 && (
                 <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
                   <div className="flex items-center justify-between text-xs text-slate-400 px-1 font-semibold">
                     <span>
-                      {loadedArchivesResult?.username} • {gamesList.length} finished games
+                      {loadedArchivesResult.username} • {gamesList.length} finished games
                     </span>
                     <span className="text-[10px] text-slate-500 font-mono">
-                      Month: {loadedArchivesResult?.currentMonthLabel}
+                      Since {loadedArchivesResult.archives[Math.max(0, currentArchiveIndex)]?.split('/').slice(-2).join('/')}
                     </span>
                   </div>
 
                   {gamesList.map((g, idx) => (
-                    <div
-                      key={idx}
+                    <button
+                      type="button"
+                      key={g.url || idx}
                       onClick={() => onAnalyzePgn(g.pgn, depth, true)}
-                      className="p-2.5 rounded-xl bg-slate-800/60 border border-slate-700 hover:border-purple-500/80 hover:bg-slate-800 cursor-pointer transition-all flex items-center justify-between text-xs group"
+                      disabled={isAnalyzing}
+                      className="w-full text-left p-2.5 rounded-xl bg-slate-800/60 border border-slate-700 hover:border-purple-500/80 hover:bg-slate-800 cursor-pointer transition-all flex items-center justify-between text-xs group"
                     >
                       <div className="flex flex-col gap-0.5">
                         <div className="font-semibold text-slate-200 group-hover:text-purple-300 transition-colors">
@@ -403,10 +478,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                           <span>{g.dateString}</span>
                         </div>
                       </div>
-                      <div className="font-mono font-bold px-2 py-0.5 rounded bg-slate-900 text-slate-300">
+                      <div className="font-mono font-bold px-2 py-0.5 rounded bg-slate-900 text-slate-300 shrink-0">
                         {g.finalResult}
                       </div>
-                    </div>
+                    </button>
                   ))}
 
                   {/* Load Older Games Button */}
@@ -414,7 +489,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     <button
                       onClick={handleLoadOlderGames}
                       disabled={isLoadingOlder}
-                      className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-purple-300 transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
+                      className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-purple-500 dark:text-purple-300 transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
                     >
                       {isLoadingOlder ? (
                         <>
@@ -424,7 +499,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       ) : (
                         <>
                           <ChevronDown className="w-3.5 h-3.5" />
-                          <span>Load older games (Month {currentArchiveIndex})</span>
+                          <span>
+                            Load older games ({loadedArchivesResult.archives[currentArchiveIndex - 1]?.split('/').slice(-2).join('/')})
+                          </span>
                         </>
                       )}
                     </button>

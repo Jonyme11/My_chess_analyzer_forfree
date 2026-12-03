@@ -27,11 +27,39 @@ export interface PlayerArchivesResult {
   archives: string[]; // List of monthly archive URLs, e.g. [".../2024/04", ".../2024/05"]
   latestMonthGames: ChessComGameSummary[];
   currentMonthLabel: string;
+  /** Index in `archives` of the oldest month that has been loaded. */
+  loadedArchiveIndex: number;
   hasOlderMonths: boolean;
 }
 
 // In-memory cache for months
-const memoryMonthCache = new Map<string, ChessComGameSummary[]>();
+const memoryMonthCache = new Map<string, { games: ChessComGameSummary[]; cachedAt: number }>();
+
+/** The current month's archive keeps growing, so it is only cached briefly. */
+const CURRENT_MONTH_TTL_MS = 5 * 60 * 1000;
+
+function archiveLabel(archiveUrl: string): string {
+  const parts = archiveUrl.replace(/\/+$/, '').split('/');
+  return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+}
+
+/** True if the archive URL (".../games/YYYY/MM") is for the current or a future month. */
+function isOpenMonth(archiveUrl: string, now = new Date()): boolean {
+  const m = archiveUrl.match(/(\d{4})\/(\d{2})\/?$/);
+  if (!m) return true;
+  const year = parseInt(m[1], 10);
+  const month = parseInt(m[2], 10);
+  // Use UTC with a 1-day margin since archives are keyed by UTC month.
+  const margin = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const latestClosedYear = margin.getUTCFullYear();
+  const latestClosedMonth = margin.getUTCMonth() + 1;
+  return year > latestClosedYear || (year === latestClosedYear && month >= latestClosedMonth);
+}
+
+function isFresh(cachedAt: number | undefined, archiveUrl: string): boolean {
+  if (!isOpenMonth(archiveUrl)) return true;
+  return cachedAt !== undefined && Date.now() - cachedAt < CURRENT_MONTH_TTL_MS;
+}
 
 /**
  * Normalizes Chess.com result strings to standard PGN results.
@@ -58,16 +86,20 @@ export function normalizeResult(whiteResult: string, blackResult: string): strin
  * Helper to fetch with 429 / Retry-After rate-limiting compliance.
  */
 async function fetchWithRetry(url: string, retries = 2): Promise<Response> {
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent': 'ReviewLensChessApp/1.0 (learning tool)',
-    },
-  });
+  // No custom headers: browsers forbid/preflight them (e.g. User-Agent), which breaks CORS
+  // against the public API. A plain GET is a "simple" request and needs no preflight.
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new Error('Network error: could not reach Chess.com. Check your connection and try again.');
+  }
 
   if (res.status === 429 && retries > 0) {
     const retryAfterHeader = res.headers.get('Retry-After');
-    const delaySec = retryAfterHeader ? parseInt(retryAfterHeader, 10) : 3;
-    await new Promise((r) => setTimeout(r, Math.max(1, delaySec) * 1000));
+    const parsedDelay = retryAfterHeader ? parseInt(retryAfterHeader, 10) : NaN;
+    const delaySec = Number.isFinite(parsedDelay) ? Math.min(30, Math.max(1, parsedDelay)) : 3;
+    await new Promise((r) => setTimeout(r, delaySec * 1000));
     return fetchWithRetry(url, retries - 1);
   }
 
@@ -128,20 +160,20 @@ export async function fetchMonthArchive(
   const cacheKey = `month_${archiveUrl}`;
 
   // 1. Check in-memory cache
-  if (memoryMonthCache.has(cacheKey)) {
-    return memoryMonthCache.get(cacheKey)!;
+  const mem = memoryMonthCache.get(cacheKey);
+  if (mem && isFresh(mem.cachedAt, archiveUrl)) {
+    return mem.games;
   }
 
   // 2. Check IndexedDB cache
   const idbCached = await getCachedMonthGames<ChessComGameSummary[]>(cacheKey);
-  if (idbCached && idbCached.length > 0) {
-    memoryMonthCache.set(cacheKey, idbCached);
-    return idbCached;
+  if (idbCached && isFresh(idbCached.cachedAt, archiveUrl)) {
+    memoryMonthCache.set(cacheKey, { games: idbCached.data, cachedAt: idbCached.cachedAt });
+    return idbCached.data;
   }
 
   // 3. Network fetch
-  const urlParts = archiveUrl.split('/');
-  const label = `${urlParts[urlParts.length - 2]}/${urlParts[urlParts.length - 1]}`;
+  const label = archiveLabel(archiveUrl);
   onProgress?.(`Loading games from ${label}...`);
 
   const res = await fetchWithRetry(archiveUrl);
@@ -150,10 +182,11 @@ export async function fetchMonthArchive(
   }
 
   const data = await res.json();
-  const games = parseMonthlyArchiveGames(data.games || []);
+  const games = parseMonthlyArchiveGames(Array.isArray(data?.games) ? data.games : []);
 
   // Save to both caches
-  memoryMonthCache.set(cacheKey, games);
+  const cachedAt = Date.now();
+  memoryMonthCache.set(cacheKey, { games, cachedAt });
   await setCachedMonthGames(cacheKey, games);
 
   return games;
@@ -194,23 +227,30 @@ export async function fetchUserLatestArchive(
       archives: [],
       latestMonthGames: [],
       currentMonthLabel: 'No archives',
+      loadedArchiveIndex: -1,
       hasOlderMonths: false,
     };
   }
 
-  // The latest month is the last item in the list
-  const latestArchiveUrl = rawArchives[rawArchives.length - 1];
-  const urlParts = latestArchiveUrl.split('/');
-  const latestMonthLabel = `${urlParts[urlParts.length - 2]}/${urlParts[urlParts.length - 1]}`;
-
-  onProgress?.(`Loading latest month (${latestMonthLabel})...`);
-  const latestGames = await fetchMonthArchive(latestArchiveUrl, onProgress);
+  // Walk back from the newest month until we find finished games (a month can be empty,
+  // e.g. on the 1st, or contain only variants/unfinished games). Bounded to a few requests.
+  const MAX_EMPTY_MONTHS = 3;
+  let index = rawArchives.length - 1;
+  let games: ChessComGameSummary[] = [];
+  for (let tries = 0; index >= 0 && tries <= MAX_EMPTY_MONTHS; tries++, index--) {
+    const label = archiveLabel(rawArchives[index]);
+    onProgress?.(`Loading games from ${label}...`);
+    games = await fetchMonthArchive(rawArchives[index], onProgress);
+    if (games.length > 0) break;
+  }
+  const loadedIndex = Math.max(0, games.length > 0 ? index : index + 1);
 
   return {
     username: cleanUser,
     archives: rawArchives,
-    latestMonthGames: latestGames,
-    currentMonthLabel: latestMonthLabel,
-    hasOlderMonths: rawArchives.length > 1,
+    latestMonthGames: games,
+    currentMonthLabel: archiveLabel(rawArchives[loadedIndex]),
+    loadedArchiveIndex: loadedIndex,
+    hasOlderMonths: loadedIndex > 0,
   };
 }

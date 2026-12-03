@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Chess, Square } from 'chess.js';
 
 export interface ChessBoardProps {
@@ -202,7 +202,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 }) => {
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [legalTargets, setLegalTargets] = useState<{ to: string; isCapture: boolean }[]>([]);
-  const [touchStartX, setTouchStartX] = useState<number | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+
+  // Clear any piece selection when the displayed position changes.
+  useEffect(() => {
+    setSelectedSquare(null);
+    setLegalTargets([]);
+  }, [fen]);
 
   const files = orientation === 'white' ? ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] : ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'];
   const ranks = orientation === 'white' ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
@@ -267,20 +273,20 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     }
   };
 
-  // Touch swipe support for mobile
+  // Touch swipe support for mobile (horizontal swipes only, so vertical scrolling still works)
   const handleTouchStart = (e: React.TouchEvent) => {
-    setTouchStartX(e.touches[0].clientX);
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartX === null) return;
-    const diff = e.changedTouches[0].clientX - touchStartX;
-    if (diff > 45) {
-      onSwipePrev?.();
-    } else if (diff < -45) {
-      onSwipeNext?.();
-    }
-    setTouchStartX(null);
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (!start) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (dx > 0) onSwipePrev?.();
+    else onSwipeNext?.();
   };
 
   // Compute SVG arrow coordinates for best move
@@ -321,8 +327,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
   return (
     <div
-      style={{ width: 'min(calc(100vw - 32px), 560px)' }}
-      className="relative aspect-square mx-auto select-none rounded-2xl overflow-hidden shadow-2xl border-4 border-slate-900/90 bg-[#779952]"
+      className="relative w-full aspect-square mx-auto select-none rounded-xl overflow-hidden shadow-2xl bg-[#779952]"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
@@ -359,6 +364,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 style={{ backgroundColor: bgHex }}
                 className="relative flex items-center justify-center cursor-pointer transition-colors duration-150"
                 data-square={sq}
+                aria-label={piece ? `${sq} ${piece}` : sq}
               >
                 {/* Coordinates inside squares */}
                 {/* File coordinate on bottom rank (bottom-right) */}

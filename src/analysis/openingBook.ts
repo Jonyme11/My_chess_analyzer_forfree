@@ -88,36 +88,47 @@ export const OPENING_BOOK: OpeningEntry[] = [
   { eco: 'E90', name: "King's Indian Defense: Classical", moves: 'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5' },
 ];
 
+/** Strips check/mate/annotation suffixes so "Bb4+" and "Bb4" compare equal. */
+function normalizeSan(san: string): string {
+  return san.replace(/[+#!?]+$/g, '').trim();
+}
+
+const BOOK_LINES: { entry: OpeningEntry; tokens: string[] }[] = OPENING_BOOK.map((entry) => ({
+  entry,
+  tokens: entry.moves.split(/\s+/).map(normalizeSan),
+}));
+
 /**
  * Normalizes a list of SAN moves to a single string for lookup.
  */
 export function movesToKey(moves: string[]): string {
-  return moves.join(' ').trim();
+  return moves.map(normalizeSan).join(' ').trim();
+}
+
+/** True if `prefix` equals the first prefix.length moves of `line` (whole-move comparison). */
+function isPrefixOf(prefix: string[], line: string[]): boolean {
+  if (prefix.length > line.length) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    if (prefix[i] !== line[i]) return false;
+  }
+  return true;
 }
 
 /**
- * Checks if the current sequence of moves matches any known opening line.
- * If yes, returns the deepest matching opening entry.
+ * Returns the deepest known opening whose full move sequence was played at the
+ * start of the game.
  */
 export function findMatchingOpening(sanMoves: string[]): OpeningEntry | null {
-  const currentKey = movesToKey(sanMoves);
-  if (!currentKey) return null;
+  const played = sanMoves.map(normalizeSan);
+  if (played.length === 0) return null;
 
   let bestMatch: OpeningEntry | null = null;
   let bestMatchLength = 0;
 
-  for (const entry of OPENING_BOOK) {
-    // Check if the game moves start with the entry's moves, OR if the entry's moves start with the game moves
-    if (entry.moves === currentKey) {
-      return entry;
-    }
-
-    if (currentKey.startsWith(entry.moves)) {
-      const matchLen = entry.moves.split(' ').length;
-      if (matchLen > bestMatchLength) {
-        bestMatch = entry;
-        bestMatchLength = matchLen;
-      }
+  for (const { entry, tokens } of BOOK_LINES) {
+    if (tokens.length > bestMatchLength && isPrefixOf(tokens, played)) {
+      bestMatch = entry;
+      bestMatchLength = tokens.length;
     }
   }
 
@@ -126,17 +137,11 @@ export function findMatchingOpening(sanMoves: string[]): OpeningEntry | null {
 
 /**
  * Determines if a move at a given ply is within the opening book.
- * A move is a Book move if the position after the move is still part of
- * at least one recognized opening line.
+ * A move is a Book move if the sequence so far is still part of at least one
+ * recognized opening line.
  */
 export function isMoveInOpeningBook(movesUpToThisPoint: string[]): boolean {
-  const key = movesToKey(movesUpToThisPoint);
-  if (!key) return false;
-
-  for (const entry of OPENING_BOOK) {
-    if (entry.moves.startsWith(key)) {
-      return true;
-    }
-  }
-  return false;
+  const played = movesUpToThisPoint.map(normalizeSan);
+  if (played.length === 0) return false;
+  return BOOK_LINES.some(({ tokens }) => isPrefixOf(played, tokens));
 }

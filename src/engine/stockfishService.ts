@@ -1,27 +1,55 @@
-import {
-  ENGINE_CONFIG,
-  WIN_PROBABILITY_CONFIG,
-} from '../analysis/classificationConfig';
+import { ENGINE_CONFIG } from '../analysis/classificationConfig';
 import { centipawnsToWinProbability, mateToCentipawns } from '../analysis/math';
 import { MultiPvInfo, PositionEvaluation } from '../analysis/types';
 
 export type EngineStatus = 'loading' | 'ready' | 'error';
+
+/**
+ * Parses one UCI "info" line. Returns null for lines that carry no usable score
+ * (e.g. "info string ...", "info currmove ...", or bound-only scores).
+ */
+export function parseUciInfoLine(
+  line: string
+): { depth: number; multipv: number; cp?: number; mate?: number; pv: string[] } | null {
+  if (!line.startsWith('info') || !/\sscore\s/.test(line)) return null;
+  // Aspiration-window fail-high/low scores are not final; skip them.
+  if (/\s(lowerbound|upperbound)(\s|$)/.test(line)) return null;
+
+  const depthMatch = line.match(/\sdepth\s+(\d+)/);
+  const multipvMatch = line.match(/\smultipv\s+(\d+)/);
+  const cpMatch = line.match(/\sscore\s+cp\s+(-?\d+)/);
+  const mateMatch = line.match(/\sscore\s+mate\s+(-?\d+)/);
+  // NOTE: must require a leading space so that "multipv 1 ..." is not mistaken for "pv 1 ...".
+  const pvMatch = line.match(/\spv\s+(.+)$/);
+
+  if (!cpMatch && !mateMatch) return null;
+
+  return {
+    depth: depthMatch ? parseInt(depthMatch[1], 10) : 0,
+    multipv: multipvMatch ? parseInt(multipvMatch[1], 10) : 1,
+    cp: cpMatch ? parseInt(cpMatch[1], 10) : undefined,
+    mate: mateMatch ? parseInt(mateMatch[1], 10) : undefined,
+    pv: pvMatch ? pvMatch[1].trim().split(/\s+/) : [],
+  };
+}
 
 export class StockfishService {
   private worker: Worker | null = null;
   private status: EngineStatus = 'loading';
   private statusListeners: ((status: EngineStatus, error?: string) => void)[] = [];
   private lastError: string | null = null;
-  private isInitializing: boolean = false;
   private initPromise: Promise<void> | null = null;
   private messageHandlers: ((line: string) => void)[] = [];
-  private cancelRequested: boolean = false;
-  private currentJobId: number = 0;
-  private hasLoggedFirstPosition: boolean = false;
+  private cancelRequested = false;
+  private currentJobId = 0;
+  /** Serializes searches so a stale "bestmove" can never be attributed to the next position. */
+  private searchQueue: Promise<unknown> = Promise.resolve();
+  /** Rejects the in-flight search (used when the worker crashes or is destroyed). */
+  private abortActiveSearch: ((err: Error) => void) | null = null;
 
   constructor() {
     // Proactively initialize engine in background
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
       this.init().catch((err) => {
         console.error('Initial Stockfish worker load failed:', err);
       });
@@ -54,82 +82,63 @@ export class StockfishService {
 
   /**
    * Initializes the Stockfish Web Worker.
-   * Tries primary WASM build (/stockfish.js), and falls back to pure JavaScript ASM build (/stockfish-19-asm.js).
+   * Tries the primary WASM build (/stockfish.js), a Blob URL copy of it, and finally
+   * the pure JavaScript ASM build (/stockfish-19-asm.js).
+   * A failed init can be retried: the cached promise is cleared on failure.
    */
   public async init(): Promise<void> {
     if (this.status === 'ready' && this.worker) return;
     if (this.initPromise) return this.initPromise;
 
     this.setStatus('loading');
-    this.isInitializing = true;
 
     this.initPromise = (async () => {
       let createdWorker: Worker | null = null;
-      let lastInitError: string = '';
+      let lastInitError = '';
 
-      // Strategy 1: Load primary Stockfish 19 Lite WASM (/stockfish.js#/stockfish.wasm)
-      try {
-        console.log('[Stockfish] Attempting to load primary WASM worker from /stockfish.js#/stockfish.wasm...');
-        const w = new Worker('/stockfish.js#/stockfish.wasm');
-        const isOk = await this.verifyWorkerHandshake(w, 5000);
-        if (isOk) {
-          createdWorker = w;
-          console.log('[Stockfish] Primary WASM worker loaded and verified successfully.');
-        } else {
-          w.terminate();
-          lastInitError = 'Primary WASM worker did not respond to UCI handshake';
+      const tryWorker = async (url: string, timeoutMs: number, label: string) => {
+        let w: Worker | null = null;
+        try {
+          w = new Worker(url);
+          if (await this.verifyWorkerHandshake(w, timeoutMs)) return w;
+          lastInitError = `${label} did not respond to UCI handshake`;
+        } catch (err: unknown) {
+          lastInitError = err instanceof Error ? err.message : String(err);
+          console.warn(`[Stockfish] ${label} failed:`, lastInitError);
         }
-      } catch (err: unknown) {
-        lastInitError = err instanceof Error ? err.message : String(err);
-        console.warn('[Stockfish] Direct WASM worker initialization failed:', lastInitError);
-      }
+        w?.terminate();
+        return null;
+      };
 
-      // Strategy 2: Blob URL fallback using /stockfish.js
+      // Strategy 1: primary Stockfish 19 Lite WASM
+      createdWorker = await tryWorker('/stockfish.js#/stockfish.wasm', 8000, 'Primary WASM worker');
+
+      // Strategy 2: Blob URL copy of the WASM loader (for CSP/sandbox setups that block direct workers)
       if (!createdWorker) {
         try {
-          console.log('[Stockfish] Attempting Blob URL instantiation of WASM worker...');
           const scriptRes = await fetch('/stockfish.js');
           if (scriptRes.ok) {
-            const scriptText = await scriptRes.text();
-            const blob = new Blob([scriptText], { type: 'application/javascript' });
+            const blob = new Blob([await scriptRes.text()], { type: 'application/javascript' });
             const blobUrl = URL.createObjectURL(blob);
-            const wBlob = new Worker(`${blobUrl}#/stockfish.wasm`);
-            const isOk = await this.verifyWorkerHandshake(wBlob, 6000);
-            if (isOk) {
-              createdWorker = wBlob;
-              console.log('[Stockfish] Blob URL WASM worker loaded and verified successfully.');
-            } else {
-              wBlob.terminate();
-            }
+            // The blob has no base URL, so the wasm path must be absolute.
+            const wasmUrl = new URL('/stockfish.wasm', window.location.href).href;
+            createdWorker = await tryWorker(`${blobUrl}#${wasmUrl}`, 8000, 'Blob URL WASM worker');
+            if (!createdWorker) URL.revokeObjectURL(blobUrl);
           }
         } catch (errBlob: unknown) {
           lastInitError = errBlob instanceof Error ? errBlob.message : String(errBlob);
-          console.warn('[Stockfish] Blob URL WASM fallback failed:', lastInitError);
         }
       }
 
-      // Strategy 3: Fallback to pure JS ASM build (/stockfish-19-asm.js)
+      // Strategy 3: pure JS ASM build (slow, but works without WebAssembly)
       if (!createdWorker) {
-        try {
-          console.log('[Stockfish] Attempting fallback to pure JS ASM worker (/stockfish-19-asm.js)...');
-          const wAsm = new Worker('/stockfish-19-asm.js');
-          const isOk = await this.verifyWorkerHandshake(wAsm, 7000);
-          if (isOk) {
-            createdWorker = wAsm;
-            console.log('[Stockfish] Fallback ASM worker loaded and verified successfully.');
-          } else {
-            wAsm.terminate();
-            lastInitError = 'Fallback ASM worker did not respond to UCI handshake';
-          }
-        } catch (errAsm: unknown) {
-          lastInitError = errAsm instanceof Error ? errAsm.message : String(errAsm);
-          console.error('[Stockfish] Fallback ASM worker failed:', lastInitError);
-        }
+        createdWorker = await tryWorker('/stockfish-19-asm.js', 15000, 'Fallback ASM worker');
       }
 
       if (!createdWorker) {
-        this.setStatus('error', lastInitError || 'All Stockfish worker loading strategies failed.');
-        throw new Error(`Analysis failed: Could not initialize Stockfish engine (${lastInitError})`);
+        throw new Error(
+          `Could not initialize Stockfish engine (${lastInitError || 'all loading strategies failed'})`
+        );
       }
 
       this.worker = createdWorker;
@@ -146,33 +155,59 @@ export class StockfishService {
       };
 
       this.worker.onerror = (err: ErrorEvent) => {
-        console.error('[Stockfish] Worker runtime error:', err.message || err);
-        this.setStatus('error', err.message || 'Worker runtime error');
+        const message = err.message || 'Worker runtime error';
+        console.error('[Stockfish] Worker runtime error:', message);
+        this.handleWorkerFailure(message);
       };
 
       // Configure engine options and wait for readyok
+      this.worker.postMessage(`setoption name Hash value ${ENGINE_CONFIG.hashMb}`);
       this.worker.postMessage(`setoption name MultiPV value ${ENGINE_CONFIG.multiPv}`);
-      await new Promise<void>((resolveReady) => {
-        const readyTimer = setTimeout(() => {
-          this.worker?.removeEventListener('message', onReady);
-          resolveReady();
-        }, 2000);
-        const onReady = (e: MessageEvent) => {
-          if (String(e.data || '').includes('readyok')) {
-            clearTimeout(readyTimer);
-            this.worker?.removeEventListener('message', onReady);
-            resolveReady();
-          }
-        };
-        this.worker!.addEventListener('message', onReady);
-        this.worker!.postMessage('isready');
-      });
+      await this.waitForReady(5000);
 
       this.setStatus('ready');
-      this.isInitializing = false;
     })();
 
-    return this.initPromise;
+    try {
+      await this.initPromise;
+    } catch (err) {
+      // Allow a later retry instead of caching the rejected promise forever.
+      this.initPromise = null;
+      this.worker = null;
+      this.setStatus('error', err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+  }
+
+  private waitForReady(timeoutMs: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const onLine = (line: string) => {
+        if (line.includes('readyok')) finish();
+      };
+      const timer = setTimeout(() => finish(), timeoutMs);
+      const finish = () => {
+        clearTimeout(timer);
+        this.messageHandlers = this.messageHandlers.filter((h) => h !== onLine);
+        resolve();
+      };
+      this.messageHandlers.push(onLine);
+      this.worker?.postMessage('isready');
+    });
+  }
+
+  /** Tears down a crashed worker so the next request re-initializes from scratch. */
+  private handleWorkerFailure(message: string): void {
+    this.abortActiveSearch?.(new Error(`Analysis failed: Stockfish worker crashed (${message}).`));
+    this.abortActiveSearch = null;
+    try {
+      this.worker?.terminate();
+    } catch {
+      // ignore
+    }
+    this.worker = null;
+    this.initPromise = null;
+    this.messageHandlers = [];
+    this.setStatus('error', message);
   }
 
   /**
@@ -182,37 +217,24 @@ export class StockfishService {
     return new Promise((resolve) => {
       let resolved = false;
 
-      const timer = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          w.removeEventListener('message', onMsg);
-          w.removeEventListener('error', onErr);
-          resolve(false);
-        }
-      }, timeoutMs);
+      const done = (ok: boolean) => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(timer);
+        w.removeEventListener('message', onMsg);
+        w.removeEventListener('error', onErr);
+        resolve(ok);
+      };
+
+      const timer = setTimeout(() => done(false), timeoutMs);
 
       const onMsg = (e: MessageEvent) => {
-        const text = String(e.data || '');
-        if (text.includes('uciok')) {
-          if (!resolved) {
-            resolved = true;
-            clearTimeout(timer);
-            w.removeEventListener('message', onMsg);
-            w.removeEventListener('error', onErr);
-            resolve(true);
-          }
-        }
+        if (String(e.data || '').includes('uciok')) done(true);
       };
 
       const onErr = (err: ErrorEvent) => {
         console.warn('[Stockfish handshake error event]:', err.message || err);
-        if (!resolved) {
-          resolved = true;
-          clearTimeout(timer);
-          w.removeEventListener('message', onMsg);
-          w.removeEventListener('error', onErr);
-          resolve(false);
-        }
+        done(false);
       };
 
       w.addEventListener('message', onMsg);
@@ -223,159 +245,132 @@ export class StockfishService {
 
   /**
    * Evaluates a single position (FEN) at the given depth with MultiPV.
-   * NEVER substitutes 0.0 on failure or timeout. Throws explicit error so "Analysis failed" is shown.
-   * Logs raw UCI output for the first position as required by Issue 0.
+   *
+   * Searches are queued so only one runs at a time. If the search takes longer than
+   * the soft time budget, the engine is told to "stop" and the deepest completed
+   * result is used (a real engine score, never a placeholder). Only if the engine
+   * stops responding entirely does this reject.
    */
-  public async evaluatePosition(
+  public evaluatePosition(
     fen: string,
     ply: number,
     depth: number = ENGINE_CONFIG.defaultDepth
   ): Promise<PositionEvaluation> {
+    const run = () => this.runSearch(fen, ply, depth);
+    const result = this.searchQueue.then(run, run);
+    // Keep the queue alive regardless of this search's outcome.
+    this.searchQueue = result.catch(() => undefined);
+    return result;
+  }
+
+  private async runSearch(fen: string, ply: number, depth: number): Promise<PositionEvaluation> {
     await this.init();
-    if (!this.worker || this.status !== 'ready') {
+    const worker = this.worker;
+    if (!worker || this.status !== 'ready') {
       throw new Error('Analysis failed: Stockfish engine is not ready.');
     }
 
-    const activeColor = fen.split(' ')[1] as 'w' | 'b';
-    const isWhiteTurn = activeColor === 'w';
-
-    const isFirstPosition = !this.hasLoggedFirstPosition;
-    if (isFirstPosition) {
-      console.log(`%c[Stockfish UCI Raw Output - Position 1 (Ply ${ply})] Starting search...`, 'color: #10b981; font-weight: bold;');
-    }
+    const isWhiteTurn = fen.split(' ')[1] !== 'b';
+    // Deeper searches get more time; slow devices hit the soft limit and fall back to "stop".
+    const softTimeoutMs = Math.max(10000, 1500 * Math.pow(1.35, Math.max(0, depth - 10)) * 4);
+    const hardTimeoutMs = softTimeoutMs + 10000;
 
     return new Promise<PositionEvaluation>((resolve, reject) => {
       const multiPvMap = new Map<number, MultiPvInfo>();
-      let bestMoveUci: string | undefined;
-      let hasFinished = false;
-
-      // 8 second safety timeout per position
-      const timeoutTimer = setTimeout(() => {
-        if (!hasFinished) {
-          hasFinished = true;
-          cleanup();
-          this.worker?.postMessage('stop');
-          // STRICT FAIR PLAY: NEVER substitute 0.0! Throw explicit failure!
-          reject(new Error(`Analysis failed: Stockfish engine timed out at position ${ply}.`));
-        }
-      }, 8000);
-
-      const handler = (line: string) => {
-        if (hasFinished) return;
-
-        // Log raw UCI output for verification of the first position
-        if (isFirstPosition) {
-          console.log(`[Stockfish UCI Raw Output - Position 1]: ${line}`);
-        }
-
-        // Parse info lines: "info depth ... multipv 1 score cp 45 pv e2e4 c7c5 ..."
-        if (line.startsWith('info') && line.includes('score')) {
-          const depthMatch = line.match(/depth\s+(\d+)/);
-          const multipvMatch = line.match(/multipv\s+(\d+)/);
-          const cpMatch = line.match(/score\s+cp\s+(-?\d+)/);
-          const mateMatch = line.match(/score\s+mate\s+(-?\d+)/);
-          const pvMatch = line.match(/pv\s+(.+)$/);
-
-          const currentDepth = depthMatch ? parseInt(depthMatch[1], 10) : depth;
-          const multipv = multipvMatch ? parseInt(multipvMatch[1], 10) : 1;
-          const pv = pvMatch ? pvMatch[1].trim().split(/\s+/) : [];
-
-          let rawCp: number | undefined;
-          let rawMate: number | undefined;
-
-          if (mateMatch) {
-            rawMate = parseInt(mateMatch[1], 10);
-            rawCp = mateToCentipawns(rawMate);
-          } else if (cpMatch) {
-            rawCp = parseInt(cpMatch[1], 10);
-          }
-
-          if (rawCp !== undefined) {
-            const normalizedCpWhite = isWhiteTurn ? rawCp : -rawCp;
-            const winProbWhite = centipawnsToWinProbability(normalizedCpWhite);
-
-            multiPvMap.set(multipv, {
-              multipv,
-              depth: currentDepth,
-              cp: rawCp,
-              mate: rawMate,
-              scoreNormalizedWhite: normalizedCpWhite,
-              winProbabilityWhite: winProbWhite,
-              pv,
-              uci: pv[0],
-            });
-          }
-        }
-
-        // "bestmove e2e4 ponder e7e5"
-        if (line.startsWith('bestmove')) {
-          if (!hasFinished) {
-            hasFinished = true;
-            cleanup();
-
-            if (isFirstPosition) {
-              this.hasLoggedFirstPosition = true;
-              console.log(`%c[Stockfish UCI Raw Output - Position 1] Completed! Bestmove: ${line}`, 'color: #10b981; font-weight: bold;');
-            }
-
-            const parts = line.split(/\s+/);
-            bestMoveUci = parts[1] && parts[1] !== '(none)' ? parts[1] : undefined;
-
-            const lines: MultiPvInfo[] = Array.from(multiPvMap.values()).sort(
-              (a, b) => a.multipv - b.multipv
-            );
-
-            // If engine finished without returning any evaluation score:
-            if (lines.length === 0) {
-              // STRICT RULE: NEVER substitute 0.0!
-              return reject(
-                new Error(`Analysis failed: Stockfish engine returned no evaluation score for position at ply ${ply}.`)
-              );
-            }
-
-            const primaryLine = lines[0];
-            const winProbabilitySide = isWhiteTurn
-              ? primaryLine.winProbabilityWhite
-              : 100 - primaryLine.winProbabilityWhite;
-
-            resolve({
-              fen,
-              ply,
-              depth: primaryLine.depth,
-              cp: primaryLine.cp,
-              mate: primaryLine.mate,
-              scoreNormalizedWhite: primaryLine.scoreNormalizedWhite,
-              winProbabilityWhite: primaryLine.winProbabilityWhite,
-              winProbabilitySide,
-              bestMoveUci: bestMoveUci || primaryLine.uci,
-              multiPvLines: lines,
-            });
-          }
-        }
-      };
+      let finished = false;
 
       const cleanup = () => {
-        clearTimeout(timeoutTimer);
+        finished = true;
+        clearTimeout(softTimer);
+        clearTimeout(hardTimer);
         this.messageHandlers = this.messageHandlers.filter((h) => h !== handler);
+        if (this.abortActiveSearch === abort) this.abortActiveSearch = null;
       };
 
-      this.messageHandlers.push(handler);
+      const abort = (err: Error) => {
+        if (finished) return;
+        cleanup();
+        reject(err);
+      };
 
-      // Issue commands to Stockfish
-      this.worker!.postMessage(`position fen ${fen}`);
-      this.worker!.postMessage(`go depth ${depth}`);
+      const softTimer = setTimeout(() => {
+        if (!finished) worker.postMessage('stop');
+      }, softTimeoutMs);
+
+      const hardTimer = setTimeout(() => {
+        if (finished) return;
+        abort(new Error(`Analysis failed: Stockfish stopped responding at position ${ply}.`));
+        // The engine is wedged; restart it so later analyses can work.
+        this.handleWorkerFailure('engine stopped responding');
+      }, hardTimeoutMs);
+
+      const handler = (line: string) => {
+        if (finished) return;
+
+        const info = parseUciInfoLine(line);
+        if (info) {
+          const rawCp = info.mate !== undefined ? mateToCentipawns(info.mate) : info.cp!;
+          const normalizedCpWhite = isWhiteTurn ? rawCp : -rawCp;
+          multiPvMap.set(info.multipv, {
+            multipv: info.multipv,
+            depth: info.depth || depth,
+            cp: info.mate !== undefined ? undefined : info.cp,
+            mate: info.mate,
+            scoreNormalizedWhite: normalizedCpWhite,
+            winProbabilityWhite: centipawnsToWinProbability(normalizedCpWhite),
+            pv: info.pv,
+            uci: info.pv[0],
+          });
+          return;
+        }
+
+        if (line.startsWith('bestmove')) {
+          cleanup();
+
+          const parts = line.trim().split(/\s+/);
+          const bestMoveUci = parts[1] && parts[1] !== '(none)' ? parts[1] : undefined;
+
+          const lines = Array.from(multiPvMap.values()).sort((a, b) => a.multipv - b.multipv);
+          if (lines.length === 0) {
+            reject(
+              new Error(`Analysis failed: Stockfish returned no evaluation for position at ply ${ply}.`)
+            );
+            return;
+          }
+
+          const primaryLine = lines[0];
+          resolve({
+            fen,
+            ply,
+            depth: primaryLine.depth,
+            cp: primaryLine.cp,
+            mate: primaryLine.mate,
+            scoreNormalizedWhite: primaryLine.scoreNormalizedWhite,
+            winProbabilityWhite: primaryLine.winProbabilityWhite,
+            winProbabilitySide: isWhiteTurn
+              ? primaryLine.winProbabilityWhite
+              : 100 - primaryLine.winProbabilityWhite,
+            bestMoveUci: bestMoveUci || primaryLine.uci,
+            multiPvLines: lines,
+          });
+        }
+      };
+
+      this.abortActiveSearch = abort;
+      this.messageHandlers.push(handler);
+      worker.postMessage(`position fen ${fen}`);
+      worker.postMessage(`go depth ${depth}`);
     });
   }
 
   public cancelAnalysis(): void {
     this.cancelRequested = true;
     this.currentJobId++;
-    if (this.worker) {
-      try {
-        this.worker.postMessage('stop');
-      } catch {
-        // ignore
-      }
+    try {
+      // The in-flight search will still emit "bestmove" and resolve; the queue stays consistent.
+      this.worker?.postMessage('stop');
+    } catch {
+      // ignore
     }
   }
 
@@ -393,15 +388,22 @@ export class StockfishService {
     return this.currentJobId;
   }
 
+  /** Fully restarts the engine (used by the "retry" button). */
+  public async restart(): Promise<void> {
+    this.destroy();
+    await this.init();
+  }
+
   public destroy(): void {
+    this.abortActiveSearch?.(new Error('Analysis was cancelled.'));
+    this.abortActiveSearch = null;
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;
     }
-    this.setStatus('loading');
     this.initPromise = null;
     this.messageHandlers = [];
-    this.hasLoggedFirstPosition = false;
+    this.setStatus('loading');
   }
 }
 

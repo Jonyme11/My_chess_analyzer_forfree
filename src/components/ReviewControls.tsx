@@ -14,7 +14,10 @@ import {
 export interface ReviewControlsProps {
   currentPly: number;
   totalPlies: number;
+  /** User-initiated navigation (stops autoplay). */
   onSelectPly: (ply: number) => void;
+  /** Autoplay step (must NOT stop autoplay). */
+  onAutoAdvance: (ply: number) => void;
   orientation: 'white' | 'black';
   onFlipOrientation: () => void;
   showBestMoveArrow: boolean;
@@ -22,12 +25,17 @@ export interface ReviewControlsProps {
   isPlaying: boolean;
   onTogglePlay: () => void;
   onStopPlay: () => void;
+  /** Disable global keyboard shortcuts (e.g. while a dialog is open). */
+  keyboardEnabled?: boolean;
 }
+
+const AUTOPLAY_INTERVAL_MS = 1200;
 
 export const ReviewControls: React.FC<ReviewControlsProps> = ({
   currentPly,
   totalPlies,
   onSelectPly,
+  onAutoAdvance,
   orientation,
   onFlipOrientation,
   showBestMoveArrow,
@@ -35,8 +43,9 @@ export const ReviewControls: React.FC<ReviewControlsProps> = ({
   isPlaying,
   onTogglePlay,
   onStopPlay,
+  keyboardEnabled = true,
 }) => {
-  // Auto-play timer: advances move every 1200ms, stops at end of game
+  // Auto-play timer: advances one move per interval and stops at the end of the game
   useEffect(() => {
     if (!isPlaying) return;
 
@@ -46,52 +55,67 @@ export const ReviewControls: React.FC<ReviewControlsProps> = ({
     }
 
     const timer = setTimeout(() => {
-      onSelectPly(currentPly + 1);
-    }, 1200);
+      onAutoAdvance(currentPly + 1);
+    }, AUTOPLAY_INTERVAL_MS);
 
     return () => clearTimeout(timer);
-  }, [isPlaying, currentPly, totalPlies, onSelectPly, onStopPlay]);
+  }, [isPlaying, currentPly, totalPlies, onAutoAdvance, onStopPlay]);
 
   // Keyboard navigation shortcuts
   useEffect(() => {
+    if (!keyboardEnabled) return;
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (['input', 'textarea'].includes((e.target as HTMLElement).tagName.toLowerCase())) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase() || '';
+      if (['input', 'textarea', 'select'].includes(tag) || target?.isContentEditable) {
         return;
       }
-      if (e.key === 'ArrowLeft') {
-        onStopPlay();
-        onSelectPly(Math.max(0, currentPly - 1));
-      } else if (e.key === 'ArrowRight') {
-        onStopPlay();
-        onSelectPly(Math.min(totalPlies, currentPly + 1));
-      } else if (e.key === 'Home') {
-        onStopPlay();
-        onSelectPly(0);
-      } else if (e.key === 'End') {
-        onStopPlay();
-        onSelectPly(totalPlies);
-      } else if (e.key === ' ' || e.code === 'Space') {
-        e.preventDefault();
-        onTogglePlay();
+
+      switch (e.key) {
+        case 'ArrowLeft':
+          e.preventDefault();
+          onSelectPly(Math.max(0, currentPly - 1));
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          onSelectPly(Math.min(totalPlies, currentPly + 1));
+          break;
+        case 'Home':
+          e.preventDefault();
+          onSelectPly(0);
+          break;
+        case 'End':
+          e.preventDefault();
+          onSelectPly(totalPlies);
+          break;
+        case ' ':
+          // Let Space activate a focused button normally instead of toggling twice.
+          if (tag === 'button' || tag === 'a') return;
+          e.preventDefault();
+          onTogglePlay();
+          break;
+        case 'f':
+        case 'F':
+          onFlipOrientation();
+          break;
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentPly, totalPlies, onSelectPly, onStopPlay, onTogglePlay]);
+  }, [keyboardEnabled, currentPly, totalPlies, onSelectPly, onTogglePlay, onFlipOrientation]);
 
   return (
-    <div className="flex flex-col gap-2 w-full max-w-[480px]">
+    <div className="no-print flex flex-col gap-2 w-full max-w-[520px]">
       {/* Primary Navigation Buttons */}
       <div className="flex items-center justify-between gap-1.5 bg-slate-900 border border-slate-800 p-2 rounded-xl shadow-lg">
         {/* Jump to start */}
         <button
-          onClick={() => {
-            onStopPlay();
-            onSelectPly(0);
-          }}
+          onClick={() => onSelectPly(0)}
           disabled={currentPly === 0}
-          className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+          className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-slate-50 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
           title="Game Start (Home)"
           aria-label="First move"
         >
@@ -100,12 +124,9 @@ export const ReviewControls: React.FC<ReviewControlsProps> = ({
 
         {/* Step previous */}
         <button
-          onClick={() => {
-            onStopPlay();
-            onSelectPly(Math.max(0, currentPly - 1));
-          }}
+          onClick={() => onSelectPly(Math.max(0, currentPly - 1))}
           disabled={currentPly === 0}
-          className="flex-1 py-2 rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center justify-center font-medium text-xs gap-1 cursor-pointer"
+          className="flex-1 py-2 rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-slate-50 disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center justify-center font-medium text-xs gap-1 cursor-pointer"
           title="Previous move (Left arrow)"
           aria-label="Previous move"
         >
@@ -130,12 +151,9 @@ export const ReviewControls: React.FC<ReviewControlsProps> = ({
 
         {/* Step next */}
         <button
-          onClick={() => {
-            onStopPlay();
-            onSelectPly(Math.min(totalPlies, currentPly + 1));
-          }}
+          onClick={() => onSelectPly(Math.min(totalPlies, currentPly + 1))}
           disabled={currentPly >= totalPlies}
-          className="flex-1 py-2 rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center justify-center font-medium text-xs gap-1 cursor-pointer"
+          className="flex-1 py-2 rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-slate-50 disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center justify-center font-medium text-xs gap-1 cursor-pointer"
           title="Next move (Right arrow)"
           aria-label="Next move"
         >
@@ -145,12 +163,9 @@ export const ReviewControls: React.FC<ReviewControlsProps> = ({
 
         {/* Jump to end */}
         <button
-          onClick={() => {
-            onStopPlay();
-            onSelectPly(totalPlies);
-          }}
+          onClick={() => onSelectPly(totalPlies)}
           disabled={currentPly >= totalPlies}
-          className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+          className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-slate-50 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
           title="Game End (End)"
           aria-label="Last move"
         >
@@ -163,8 +178,9 @@ export const ReviewControls: React.FC<ReviewControlsProps> = ({
         {/* Flip Board */}
         <button
           onClick={onFlipOrientation}
-          className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 transition-colors"
-          title="Flip board orientation"
+          className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 transition-colors cursor-pointer"
+          title="Flip board orientation (F)"
+          aria-label="Flip board"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Flip ({orientation === 'white' ? 'White' : 'Black'})</span>
@@ -173,9 +189,10 @@ export const ReviewControls: React.FC<ReviewControlsProps> = ({
         {/* Best Move Arrow Toggle (off by default) */}
         <button
           onClick={onToggleBestMoveArrow}
-          className={`flex items-center gap-1.5 py-1 px-2.5 rounded-lg border transition-colors ${
+          aria-pressed={showBestMoveArrow}
+          className={`flex items-center gap-1.5 py-1 px-2.5 rounded-lg border transition-colors cursor-pointer ${
             showBestMoveArrow
-              ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-300'
+              ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-600 dark:text-cyan-300'
               : 'bg-slate-900 border-slate-800 hover:bg-slate-800 text-slate-400'
           }`}
           title="Toggle engine suggested move arrow"

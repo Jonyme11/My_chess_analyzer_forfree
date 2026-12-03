@@ -1,1 +1,48 @@
 @import "tailwindcss";
+
+/* The theme toggle adds/removes the `dark` class on <html>; make `dark:` follow it
+   instead of the OS preference (Tailwind v4 defaults to prefers-color-scheme). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * The UI is authored dark-first with the slate scale. In light mode the slate scale is
+ * mirrored (50 <-> 950, 100 <-> 900, ...) so every surface, border and text color flips
+ * consistently without duplicating classes in each component.
+ */
+:root:not(.dark) {
+  color-scheme: light;
+  --color-slate-50: oklch(12.9% 0.042 264.695);
+  --color-slate-100: oklch(20.8% 0.042 265.755);
+  --color-slate-200: oklch(27.9% 0.041 260.031);
+  --color-slate-300: oklch(37.2% 0.044 257.287);
+  --color-slate-400: oklch(44.6% 0.043 257.281);
+  --color-slate-500: oklch(55.4% 0.046 257.417);
+  --color-slate-600: oklch(70.4% 0.04 256.788);
+  --color-slate-700: oklch(86.9% 0.022 252.894);
+  --color-slate-800: oklch(92.9% 0.013 255.508);
+  --color-slate-900: oklch(96.8% 0.007 247.896);
+  --color-slate-950: oklch(98.4% 0.003 247.858);
+}
+
+:root.dark {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: var(--color-slate-950);
+  color: var(--color-slate-100);
+}
+
+/* Print / "Save as PDF": print only the review content, without chrome or dialogs. */
+@media print {
+  header,
+  footer,
+  .no-print,
+  [role='dialog'] {
+    display: none !important;
+  }
+  .sticky {
+    position: static !important;
+  }
+}

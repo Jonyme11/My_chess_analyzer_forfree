@@ -27,7 +27,9 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function getCachedMonthGames<T>(key: string): Promise<T | null> {
+export async function getCachedMonthGames<T>(
+  key: string
+): Promise<{ data: T; cachedAt: number } | null> {
   try {
     const db = await openDb();
     return new Promise((resolve) => {
@@ -36,7 +38,8 @@ export async function getCachedMonthGames<T>(key: string): Promise<T | null> {
       const request = store.get(key);
 
       request.onsuccess = () => {
-        resolve(request.result ? (request.result.data as T) : null);
+        const row = request.result;
+        resolve(row ? { data: row.data as T, cachedAt: Number(row.cachedAt) || 0 } : null);
       };
       request.onerror = () => resolve(null);
     });

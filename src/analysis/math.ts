@@ -8,7 +8,8 @@ import {
  * @param mate Number of moves to mate (+N = winning side mates in N, -N = losing side gets mated in N)
  */
 export function mateToCentipawns(mate: number): number {
-  if (mate === 0) return 0;
+  // "mate 0" means the side to move is already checkmated: the worst possible score.
+  if (mate === 0) return -WIN_PROBABILITY_CONFIG.mateBaseCp;
   const sign = Math.sign(mate);
   const moves = Math.abs(mate);
   // Mate in 1 is 9900 cp, Mate in 2 is 9800 cp, etc.
@@ -89,6 +90,31 @@ export function calculateGameAccuracy(
   const combined = 0.65 * arithmeticMean + 0.35 * harmonicMean;
 
   return Math.min(100, Math.max(0, Math.round(combined * 10) / 10));
+}
+
+/** Centipawn values are capped at +/-1000 for ACPL so mate scores don't explode the average. */
+export const ACPL_CP_CAP = 1000;
+
+export function capCentipawns(cp: number): number {
+  return Math.max(-ACPL_CP_CAP, Math.min(ACPL_CP_CAP, cp));
+}
+
+/**
+ * Formats an evaluation for display from White's point of view:
+ * "+0.4", "-1.2", "M3" (White mates), "-M3" (Black mates), or the result once the game is over.
+ */
+export function formatEvaluation(e: {
+  mate?: number;
+  scoreNormalizedWhite: number;
+  winProbabilityWhite: number;
+}): string {
+  if (e.mate !== undefined) {
+    if (e.mate === 0) return e.winProbabilityWhite >= 50 ? '1-0' : '0-1';
+    const whiteMates = e.scoreNormalizedWhite > 0;
+    return `${whiteMates ? '' : '-'}M${Math.abs(e.mate)}`;
+  }
+  const pawns = e.scoreNormalizedWhite / 100;
+  return (pawns >= 0 ? '+' : '') + pawns.toFixed(1);
 }
 
 /**
