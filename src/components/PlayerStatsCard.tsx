@@ -30,13 +30,13 @@ export const PlayerStatsCard: React.FC<PlayerStatsCardProps> = ({ review }) => {
         {/* White Player */}
         <div className="flex flex-col p-3 rounded-xl bg-slate-800/60 border border-slate-700/60">
           <div className="flex items-center gap-2 mb-1">
-            <span className="w-3.5 h-3.5 rounded-full bg-white border border-slate-300 shadow-xs" />
+            <span className="w-3.5 h-3.5 rounded-full bg-[#f8fafc] border border-slate-500 shadow-xs" />
             <span className="font-semibold text-sm text-slate-100 truncate" title={headers.White}>
               {headers.White}
             </span>
           </div>
           <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black text-emerald-400 font-mono">
+            <span className="text-2xl font-black text-emerald-500 font-mono">
               {white.accuracy.toFixed(1)}%
             </span>
             <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">
@@ -56,13 +56,13 @@ export const PlayerStatsCard: React.FC<PlayerStatsCardProps> = ({ review }) => {
         {/* Black Player */}
         <div className="flex flex-col p-3 rounded-xl bg-slate-800/60 border border-slate-700/60">
           <div className="flex items-center gap-2 mb-1">
-            <span className="w-3.5 h-3.5 rounded-full bg-slate-950 border border-slate-600 shadow-xs" />
+            <span className="w-3.5 h-3.5 rounded-full bg-[#18181b] border border-slate-600 shadow-xs" />
             <span className="font-semibold text-sm text-slate-100 truncate" title={headers.Black}>
               {headers.Black}
             </span>
           </div>
           <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black text-emerald-400 font-mono">
+            <span className="text-2xl font-black text-emerald-500 font-mono">
               {black.accuracy.toFixed(1)}%
             </span>
             <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">

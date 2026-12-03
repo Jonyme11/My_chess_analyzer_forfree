@@ -10,8 +10,11 @@ import {
   calculateMoveAccuracy,
   centipawnsToWinProbability,
   estimatePerformanceRating,
+  formatEvaluation,
   mateToCentipawns,
 } from '../math';
+import { findMatchingOpening, isMoveInOpeningBook } from '../openingBook';
+import { parseUciInfoLine } from '../../engine/stockfishService';
 import { parsePgn } from '../pgnParser';
 import { PositionEvaluation } from '../types';
 
@@ -41,7 +44,8 @@ describe('Chess Review Lens - Analysis Pipeline Math', () => {
     expect(mateToCentipawns(2)).toBe(9800);
     expect(mateToCentipawns(-1)).toBe(-9900);
     expect(mateToCentipawns(-3)).toBe(-9700);
-    expect(mateToCentipawns(0)).toBe(0);
+    // mate 0 = side to move is already checkmated
+    expect(mateToCentipawns(0)).toBe(-10000);
   });
 
   it('calculates move accuracy according to Lichess/chess formula', () => {
@@ -302,5 +306,146 @@ describe('PGN Parser Edge Cases & Fair-Play Constraints', () => {
     const parsed = parsePgn(chess960Pgn);
     expect(parsed.isChess960OrVariant).toBe(true);
     expect(parsed.variantError).toContain('Chess960');
+  });
+});
+
+describe('Regression tests for engine parsing, parser and classification fixes', () => {
+  it('parses UCI info lines without confusing "multipv" with "pv"', () => {
+    const info = parseUciInfoLine(
+      'info depth 10 seldepth 14 multipv 2 score cp 25 nodes 27686 nps 285422 hashfull 8 time 97 pv d2d4 g8f6 c2c4'
+    );
+    expect(info).not.toBeNull();
+    expect(info!.multipv).toBe(2);
+    expect(info!.depth).toBe(10);
+    expect(info!.cp).toBe(25);
+    expect(info!.pv).toEqual(['d2d4', 'g8f6', 'c2c4']);
+
+    const mate = parseUciInfoLine('info depth 5 seldepth 4 multipv 1 score mate -2 nodes 10 pv e8f8 a1a8');
+    expect(mate!.mate).toBe(-2);
+    expect(mate!.pv[0]).toBe('e8f8');
+
+    // Bound-only scores and non-score lines are ignored
+    expect(parseUciInfoLine('info depth 12 multipv 1 score cp 30 lowerbound nodes 1 pv e2e4')).toBeNull();
+    expect(parseUciInfoLine('info string NNUE evaluation using nn.nnue')).toBeNull();
+  });
+
+  it('formats evaluations from White\'s point of view', () => {
+    expect(formatEvaluation({ scoreNormalizedWhite: 45, winProbabilityWhite: 54 })).toBe('+0.5');
+    expect(formatEvaluation({ scoreNormalizedWhite: -120, winProbabilityWhite: 39 })).toBe('-1.2');
+    expect(formatEvaluation({ mate: 3, scoreNormalizedWhite: 9700, winProbabilityWhite: 100 })).toBe('M3');
+    expect(formatEvaluation({ mate: 3, scoreNormalizedWhite: -9700, winProbabilityWhite: 0 })).toBe('-M3');
+    expect(formatEvaluation({ mate: 0, scoreNormalizedWhite: 10000, winProbabilityWhite: 100 })).toBe('1-0');
+  });
+
+  it('cleans chess.js placeholder headers', () => {
+    const parsed = parsePgn('[White "Alice"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0');
+    expect(parsed.headers.Black).toBe('Black');
+    expect(parsed.headers.Event).toBeUndefined();
+    expect(parsed.headers.Date).toBeUndefined();
+    expect(parsed.moves[6].isCheckmate).toBe(true);
+  });
+
+  it('infers the result from movetext or a final checkmate when the Result header is missing', () => {
+    expect(parsePgn('1. e4 e5 2. Nf3 Nc6 1/2-1/2').headers.Result).toBe('1/2-1/2');
+    const mated = parsePgn('1. f3 e5 2. g4 Qh4#');
+    expect(mated.headers.Result).toBe('0-1');
+    expect(mated.isUnfinished).toBe(false);
+    expect(parsePgn('1. e4 e5 2. Nf3').isUnfinished).toBe(true);
+  });
+
+  it('reads only the first game of a multi-game PGN file', () => {
+    const parsed = parsePgn(
+      '[White "A"]\n[Black "B"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n\n[White "C"]\n[Black "D"]\n[Result "0-1"]\n\n1. d4 d5 0-1\n'
+    );
+    expect(parsed.headers.White).toBe('A');
+    expect(parsed.moves.map((m) => m.san)).toEqual(['e4', 'e5']);
+  });
+
+  it('numbers moves correctly for games starting from a FEN with Black to move', () => {
+    const parsed = parsePgn(
+      '[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/4P3/4K3 b - - 0 30"]\n[Result "1/2-1/2"]\n\n30... Kd7 31. e4 1/2-1/2'
+    );
+    expect(parsed.moves[0].moveNumber).toBe(30);
+    expect(parsed.moves[0].turn).toBe('b');
+    expect(parsed.moves[1].moveNumber).toBe(31);
+  });
+
+  it('does not treat an even trade (knight takes knight, pawn recaptures) as a sacrifice', () => {
+    // 1. e4 d5 2. Nc3 Nf6 3. Nd5?? style: white knight captures a knight on d5 defended by a pawn
+    const fenBefore = 'rnbqkb1r/ppp1pppp/8/3n4/8/2N5/PPPP1PPP/R1BQKBNR w KQkq - 0 4';
+    const fenAfter = 'rnbqkb1r/ppp1pppp/8/3N4/8/8/PPPP1PPP/R1BQKBNR b KQkq - 0 4';
+    expect(
+      isMaterialSacrifice(fenBefore, fenAfter, 'w', { san: 'Nxd5', uci: 'c3d5', from: 'c3', to: 'd5', captured: 'n' }, null)
+    ).toBe(false);
+  });
+
+  it('detects a real piece sacrifice (bishop into a pawn capture)', () => {
+    // Bxf7+ gives up a bishop for a pawn: the king can recapture, a net loss of 2
+    const fenBefore = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+    const fenAfter = 'r1bqk2r/pppp1Bpp/2n2n2/2b1p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 0 4';
+    expect(
+      isMaterialSacrifice(fenBefore, fenAfter, 'w', { san: 'Bxf7+', uci: 'c4f7', from: 'c4', to: 'f7', captured: 'p' }, null)
+    ).toBe(true);
+  });
+
+  it('matches opening book lines by whole moves', () => {
+    expect(isMoveInOpeningBook(['e4', 'c5', 'Nf3'])).toBe(true);
+    expect(isMoveInOpeningBook(['e4', 'c5', 'Nf3', 'Nc6', 'd4', 'cxd4', 'Nxd4', 'Qb6'])).toBe(false);
+    expect(findMatchingOpening(['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O'])?.name).toBe(
+      'Ruy Lopez: Morphy Defense'
+    );
+  });
+
+  it('never awards Great or Miss to a move that is not the engine top move', () => {
+    const evalBefore: PositionEvaluation = {
+      fen: '8/8/8/8/8/8/8/8 w - - 0 1',
+      ply: 20,
+      depth: 14,
+      scoreNormalizedWhite: 150,
+      winProbabilityWhite: 65,
+      winProbabilitySide: 65,
+      bestMoveUci: 'd4d5',
+      multiPvLines: [
+        { multipv: 1, depth: 14, scoreNormalizedWhite: 150, winProbabilityWhite: 65, pv: ['d4d5'], uci: 'd4d5' },
+        { multipv: 2, depth: 14, scoreNormalizedWhite: -50, winProbabilityWhite: 45, pv: ['c2c3'], uci: 'c2c3' },
+      ],
+    };
+    const res = classifyMove({
+      ply: 21,
+      turn: 'w',
+      san: 'a3',
+      uci: 'a2a3',
+      from: 'a2',
+      to: 'a3',
+      fenBefore: '',
+      fenAfter: '',
+      evalBefore,
+      evalAfter: evalBefore,
+      winBefore: 65,
+      winAfter: 64.5,
+      winLoss: 0.5,
+      allMovesSoFar: ['a4', 'a5', 'a3'],
+      prevMove: null,
+    });
+    expect(res.classification).not.toBe('great');
+
+    const topMove = classifyMove({
+      ply: 21,
+      turn: 'w',
+      san: 'd5',
+      uci: 'd4d5',
+      from: 'd4',
+      to: 'd5',
+      fenBefore: '',
+      fenAfter: '',
+      evalBefore,
+      evalAfter: evalBefore,
+      winBefore: 75,
+      winAfter: 60,
+      winLoss: 15,
+      allMovesSoFar: ['a4', 'a5', 'd5'],
+      prevMove: { to: 'f1', winLoss: 22, classification: 'blunder' },
+    });
+    expect(topMove.classification).not.toBe('miss');
   });
 });

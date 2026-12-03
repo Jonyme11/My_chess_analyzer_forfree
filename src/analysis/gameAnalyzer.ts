@@ -4,12 +4,13 @@ import { classifyMove } from './classification';
 import { ENGINE_CONFIG } from './classificationConfig';
 import {
   calculateAcpl,
+  capCentipawns,
   calculateGameAccuracy,
   calculateMoveAccuracy,
   estimatePerformanceRating,
 } from './math';
 import { findMatchingOpening } from './openingBook';
-import { parsePgn } from './pgnParser';
+import { parsePgn, STANDARD_START_FEN } from './pgnParser';
 import {
   AnalyzedMove,
   GameReviewResult,
@@ -130,13 +131,13 @@ export async function analyzeGame(
         // If it's White's turn and White is checkmated, Black won (White win% = 0, score = -9900)
         // If it's Black's turn and Black is checkmated, White won (White win% = 100, score = +9900)
         const isWhiteCheckmated = turn === 'w';
-        const scoreNormalizedWhite = isWhiteCheckmated ? -9900 : 9900;
+        const scoreNormalizedWhite = isWhiteCheckmated ? -10000 : 10000;
         const winProbabilityWhite = isWhiteCheckmated ? 0 : 100;
         evaluation = {
           fen: item.fen,
           ply: item.ply,
           depth,
-          mate: isWhiteCheckmated ? -1 : 1,
+          mate: 0, // side to move is mated
           scoreNormalizedWhite,
           winProbabilityWhite,
           winProbabilitySide: 0,
@@ -183,6 +184,9 @@ export async function analyzeGame(
 
   const analyzedMoves: AnalyzedMove[] = [];
   const allMovesSoFar: string[] = [];
+  const isStandardStart =
+    parsed.initialFen.split(' ').slice(0, 4).join(' ') ===
+    STANDARD_START_FEN.split(' ').slice(0, 4).join(' ');
 
   let prevMoveClassification:
     | {
@@ -208,16 +212,22 @@ export async function analyzeGame(
       ? evalAfter.winProbabilityWhite
       : 100 - evalAfter.winProbabilityWhite;
 
-    const winLoss = Math.max(0, winBefore - winAfter);
-    const accuracy = calculateMoveAccuracy(winBefore, winAfter);
+    // Playing the engine's own top choice loses nothing by definition; any apparent
+    // drop is just search noise between two separate evaluations.
+    const isTopEngineMove =
+      !!evalBefore.bestMoveUci &&
+      (evalBefore.bestMoveUci === move.uci || evalBefore.multiPvLines[0]?.uci === move.uci);
 
-    const moverCpBefore = isWhiteTurn
-      ? evalBefore.scoreNormalizedWhite
-      : -evalBefore.scoreNormalizedWhite;
-    const moverCpAfter = isWhiteTurn
-      ? evalAfter.scoreNormalizedWhite
-      : -evalAfter.scoreNormalizedWhite;
-    const centipawnLoss = Math.max(0, moverCpBefore - moverCpAfter);
+    const winLoss = isTopEngineMove ? 0 : Math.max(0, winBefore - winAfter);
+    const accuracy = isTopEngineMove ? 100 : calculateMoveAccuracy(winBefore, winAfter);
+
+    const moverCpBefore = capCentipawns(
+      isWhiteTurn ? evalBefore.scoreNormalizedWhite : -evalBefore.scoreNormalizedWhite
+    );
+    const moverCpAfter = capCentipawns(
+      isWhiteTurn ? evalAfter.scoreNormalizedWhite : -evalAfter.scoreNormalizedWhite
+    );
+    const centipawnLoss = isTopEngineMove ? 0 : Math.max(0, moverCpBefore - moverCpAfter);
 
     // Convert engine bestMoveUci to SAN
     let bestMoveSan: string | undefined;
@@ -252,6 +262,7 @@ export async function analyzeGame(
       winLoss,
       allMovesSoFar: [...allMovesSoFar],
       prevMove: prevMoveClassification,
+      isStandardStart,
     });
 
     const isKeyMoment =
@@ -344,11 +355,13 @@ export async function analyzeGame(
     counts: blackCounts,
   };
 
-  const matchedOpening = findMatchingOpening(analyzedMoves.map((m) => m.san));
+  const matchedOpening = isStandardStart
+    ? findMatchingOpening(analyzedMoves.map((m) => m.san))
+    : null;
   const openingName =
     parsed.headers.Opening ||
-    (matchedOpening ? matchedOpening.name : 'Standard Chess Opening');
-  const eco = parsed.headers.ECO || (matchedOpening ? matchedOpening.eco : 'A00');
+    (matchedOpening ? matchedOpening.name : isStandardStart ? 'Unknown Opening' : 'Custom Position');
+  const eco = parsed.headers.ECO || (matchedOpening ? matchedOpening.eco : '');
 
   onProgress?.({
     currentPly: totalPlies,

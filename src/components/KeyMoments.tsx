@@ -36,10 +36,11 @@ export const KeyMoments: React.FC<KeyMomentsProps> = ({
         {keyMoves.map((m) => {
           const isActive = currentPly === m.ply;
           return (
-            <div
+            <button
+              type="button"
               key={m.ply}
               onClick={() => onSelectPly(m.ply)}
-              className={`p-2.5 rounded-xl border cursor-pointer transition-all ${
+              className={`w-full text-left p-2.5 rounded-xl border cursor-pointer transition-all ${
                 isActive
                   ? 'bg-slate-800 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/30'
                   : 'bg-slate-800/40 border-slate-700/50 hover:bg-slate-800/80 hover:border-slate-600'
@@ -61,13 +62,13 @@ export const KeyMoments: React.FC<KeyMomentsProps> = ({
                 {m.classificationReason}
               </p>
 
-              {m.bestMoveSan && m.classification !== 'best' && m.classification !== 'brilliant' && (
+              {m.bestMoveSan && m.bestMoveUci && m.bestMoveUci !== m.uci && (
                 <div className="mt-1.5 pt-1.5 border-t border-slate-700/40 text-[10px] text-slate-400 flex items-center justify-between">
                   <span>Engine recommendation:</span>
                   <span className="font-mono font-semibold text-emerald-400">{m.bestMoveSan}</span>
                 </div>
               )}
-            </div>
+            </button>
           );
         })}
       </div>

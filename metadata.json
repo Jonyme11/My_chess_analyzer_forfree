@@ -2,7 +2,5 @@
   "name": "Review Lens - Chess Game Review",
   "description": "Mobile-first PWA for post-game chess review with eval graph, per-move classifications, and accuracy powered by on-device Stockfish.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": []
 }

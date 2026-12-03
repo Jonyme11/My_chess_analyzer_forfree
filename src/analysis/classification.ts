@@ -1,4 +1,4 @@
-import { Chess } from 'chess.js';
+import { Chess, Square } from 'chess.js';
 import {
   CLASSIFICATION_THRESHOLDS,
   PIECE_VALUES,
@@ -80,20 +80,24 @@ export function isMaterialSacrifice(
     return true;
   }
 
-  // Case 2: Mover moved a major/minor piece into an attacked square
-  // where the opponent can capture it on the next ply with a pawn or lesser piece
+  // Case 2: Mover put a minor/major piece en prise: the opponent can take it with a
+  // cheaper piece, and whatever the mover captured (if anything) doesn't pay for it.
+  // e.g. Nxd5 (taking a knight) recaptured by a pawn is an even trade, NOT a sacrifice.
   try {
     const chess = new Chess(fenAfter);
+    const movedPiece = chess.get(move.to as Square);
+    if (!movedPiece) return false;
+    const moverPieceVal = PIECE_VALUES[movedPiece.type] || 0;
+    if (moverPieceVal < 3) return false;
+
+    const capturedVal = move.captured ? PIECE_VALUES[move.captured] || 0 : 0;
     const opponentMoves = chess.moves({ verbose: true });
     for (const oppMove of opponentMoves) {
-      if (oppMove.to === move.to) {
-        const oppPieceVal = PIECE_VALUES[oppMove.piece] || 0;
-        const moverPieceChar = move.san[0].toLowerCase();
-        const moverPieceVal = PIECE_VALUES[moverPieceChar] || (move.san.startsWith('O-O') ? 0 : 1);
-        // If opponent can capture our piece with a pawn or piece of lesser value
-        if (moverPieceVal >= 3 && oppPieceVal < moverPieceVal) {
-          return true;
-        }
+      if (oppMove.to !== move.to || !oppMove.captured) continue;
+      const oppPieceVal = PIECE_VALUES[oppMove.piece] || 0;
+      const netLoss = moverPieceVal - capturedVal;
+      if (oppPieceVal < moverPieceVal && netLoss >= 2) {
+        return true;
       }
     }
   } catch {
@@ -120,6 +124,8 @@ export interface ClassificationContext {
   winLoss: number;   // Math.max(0, winBefore - winAfter)
   allMovesSoFar: string[]; // SAN list up to this move
   prevMove: { to: string; captured?: string; winLoss: number; classification?: MoveClassification } | null;
+  /** False when the game started from a custom FEN: the opening book doesn't apply. */
+  isStandardStart?: boolean;
 }
 
 export function classifyMove(ctx: ClassificationContext): {
@@ -142,10 +148,11 @@ export function classifyMove(ctx: ClassificationContext): {
     winLoss,
     allMovesSoFar,
     prevMove,
+    isStandardStart = true,
   } = ctx;
 
   // 1. Opening Book
-  if (isMoveInOpeningBook(allMovesSoFar)) {
+  if (isStandardStart && isMoveInOpeningBook(allMovesSoFar)) {
     return {
       classification: 'book',
       reason: 'Standard opening book theory',
@@ -153,7 +160,8 @@ export function classifyMove(ctx: ClassificationContext): {
   }
 
   // Check engine top recommendation
-  const isTopEngineMove = evalBefore.bestMoveUci === uci;
+  const topLineUci = evalBefore.multiPvLines?.[0]?.uci;
+  const isTopEngineMove = evalBefore.bestMoveUci === uci || topLineUci === uci;
 
   // MultiPV comparison for Great move
   let secondBestWinGap: number | undefined;
@@ -195,6 +203,7 @@ export function classifyMove(ctx: ClassificationContext): {
   // Opponent erred on their previous move (giving mover a winning chance >= 65%),
   // but mover failed to capitalize and lost >= 10% win chance
   if (
+    !isTopEngineMove &&
     prevMove &&
     prevMove.winLoss >= CLASSIFICATION_THRESHOLDS.missOpponentLossMin &&
     winBefore >= CLASSIFICATION_THRESHOLDS.missMoverWinBeforeMin &&
@@ -208,7 +217,10 @@ export function classifyMove(ctx: ClassificationContext): {
 
   // 4. Great Move (Only-move finding)
   // Top move, loss <= 1.0%, and runner-up line is at least 10% win worse
+  // (An obvious recapture is "only move" in a trivial sense; don't celebrate it.)
   if (
+    isTopEngineMove &&
+    !isTrivialRecapture(prevMove, { to, captured, san }) &&
     winLoss <= CLASSIFICATION_THRESHOLDS.greatMoveMaxLoss &&
     secondBestWinGap !== undefined &&
     secondBestWinGap >= CLASSIFICATION_THRESHOLDS.greatMoveRunnerUpGap

@@ -63,14 +63,23 @@ All thresholds are centralized in `src/analysis/classificationConfig.ts`.
 | :--- | :--- | :--- | :--- |
 | **Book** | Any | Move sequence matches recognized opening in dataset | Standard (CC0 opening book) |
 | **Brilliant** | $\le 1.5\%$ | 1. Sacrifices material (net balance down or piece placed under attack)<br>2. Not a trivial recapture<br>3. Mover winBefore $\le 85\%$ (not already crushing)<br>4. Mover winAfter $\ge 40\%$ (not lost after)<br>5. Not in book | **Calibrated heuristic** (Sacrifice criteria & win% bounds are guesses) |
-| **Great** | $\le 1.0\%$ | Only-move: 2nd best line from MultiPV 2 is $\ge 10\%$ win worse | **Calibrated heuristic** ($10\%$ runner-up gap is a guess) |
+| **Great** | $\le 1.0\%$ | Played move is the engine's top line, not a trivial recapture, and the 2nd best line from MultiPV 2 is $\ge 10\%$ win worse | **Calibrated heuristic** ($10\%$ runner-up gap is a guess) |
 | **Best** | $\le 0.5\%$ | Matches engine top move (rank 1) or loss $\le 0.5\%$ | Standard |
 | **Excellent** | $< 2.0\%$ | Loss between $0.5\%$ and $2.0\%$ | Standard approximation |
 | **Good** | $< 5.0\%$ | Loss between $2.0\%$ and $5.0\%$ | Standard approximation |
 | **Inaccuracy** | $5.0\% - 10.0\%$ | Loss between $5\%$ and $10\%$ | Standard approximation |
 | **Mistake** | $10.0\% - 20.0\%$ | Loss between $10\%$ and $20\%$ | Standard approximation |
 | **Blunder** | $\ge 20.0\%$ | Loss $\ge 20\%$ | Standard approximation |
-| **Miss** | $\ge 10.0\%$ | Opponent made an error ($\Delta\text{win} \ge 10\%$, mover had $\ge 65\%$ win), but mover failed to seize it | **Calibrated heuristic** ($65\%$ threshold is a guess) |
+| **Miss** | $\ge 10.0\%$ | Opponent made an error ($\Delta\text{win} \ge 10\%$, mover had $\ge 65\%$ win), but mover failed to seize it (never applied to the engine's top move) | **Calibrated heuristic** ($65\%$ threshold is a guess) |
+
+### Engine Top Move Rule:
+If the played move equals the engine's best move for the position, its win% loss, centipawn loss and accuracy are treated as 0 / 0 / 100%. Any difference between the two separate searches (before/after the move) is search noise, not a mistake.
+
+### Sacrifice Rule (Brilliant):
+A move is a sacrifice when the moved minor/major piece can be captured by a cheaper enemy piece **and** the material it captured (if any) doesn't compensate (net loss $\ge 2$ points). Even trades such as knight-takes-knight recaptured by a pawn are not sacrifices.
+
+### ACPL:
+Centipawn values are capped at $\pm 1000$ before computing ACPL so that mate scores don't dominate the average (same convention as Lichess).
 
 ### Trivial Recapture Rule:
 If the opponent captured on square $S$ on ply $k-1$, and the mover recaptures on square $S$ on ply $k$, this is classified as a standard recapture and is **never** classified as Brilliant, even if material balance temporarily shifted.

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -23,6 +23,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   review,
 }) => {
   const [copiedType, setCopiedType] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen || !review) return null;
 
@@ -34,7 +44,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ⚔️ ${headers.White} (${headers.WhiteElo || '?'}) vs ${headers.Black} (${headers.BlackElo || '?'})
 🏆 Result: ${headers.Result} • Opening: ${openingName} (${eco})
-📅 ${headers.Date || 'Recent'} • ${headers.Event || 'Game'}
+📅 ${headers.Date || 'Unknown date'} • ${headers.Event || 'Game'}
 
 📊 ACCURACY & PERFORMANCE:
   ⬜ White: ${white.accuracy.toFixed(1)}% Accuracy (Est. ~${white.estimatedRating}) • ACPL: ${white.acpl}
@@ -58,10 +68,11 @@ Reviewed with Review Lens • Approximation, not chess.com`;
 
   // Generate annotated PGN with evaluations and comments
   const generateAnnotatedPgn = (): string => {
+    const escapeTag = (v: string) => v.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     let pgnHeaderLines = '';
     for (const [key, val] of Object.entries(headers)) {
-      if (val) {
-        pgnHeaderLines += `[${key} "${val}"]\n`;
+      if (val && /^[A-Za-z0-9_]+$/.test(key)) {
+        pgnHeaderLines += `[${key} "${escapeTag(String(val))}"]\n`;
       }
     }
     pgnHeaderLines += `[WhiteAccuracy "${white.accuracy.toFixed(1)}%"]\n`;
@@ -76,6 +87,8 @@ Reviewed with Review Lens • Approximation, not chess.com`;
       const m = moves[i];
       if (m.turn === 'w') {
         moveText += `${m.moveNumber}. `;
+      } else if (i === 0) {
+        moveText += `${m.moveNumber}... `;
       }
       moveText += `${m.san} `;
 
@@ -88,8 +101,17 @@ Reviewed with Review Lens • Approximation, not chess.com`;
       else if (m.classification === 'blunder') nag = '$4 '; // ??
       else if (m.classification === 'miss') nag = '$2 '; // ?
 
-      const pawns = (m.evalAfter.scoreNormalizedWhite / 100).toFixed(2);
-      const evalComment = `{ [%eval ${pawns}] [${m.classification.toUpperCase()}] } `;
+      const ev = m.evalAfter;
+      let evalTag: string;
+      if (ev.mate !== undefined && ev.mate !== 0) {
+        evalTag = `#${ev.scoreNormalizedWhite > 0 ? '' : '-'}${Math.abs(ev.mate)}`;
+      } else if (ev.mate === 0) {
+        evalTag = ''; // game over: no eval
+      } else {
+        evalTag = (ev.scoreNormalizedWhite / 100).toFixed(2);
+      }
+      const label = m.classification.charAt(0).toUpperCase() + m.classification.slice(1);
+      const evalComment = `{ ${evalTag ? `[%eval ${evalTag}] ` : ''}${label} } `;
       moveText += nag + evalComment;
     }
     moveText += `${headers.Result || '*'}`;
@@ -99,12 +121,32 @@ Reviewed with Review Lens • Approximation, not chess.com`;
 
   // Copy to clipboard helper
   const handleCopy = async (text: string, type: string) => {
+    setCopyError(false);
+    let ok = false;
     try {
       await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      // Fallback for browsers/contexts without the async Clipboard API (e.g. non-HTTPS).
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
       setCopiedType(type);
       setTimeout(() => setCopiedType(null), 2500);
-    } catch (err) {
-      console.warn('Clipboard write failed, using fallback', err);
+    } else {
+      setCopyError(true);
     }
   };
 
@@ -118,18 +160,29 @@ Reviewed with Review Lens • Approximation, not chess.com`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    // Revoke later: some browsers (Safari) start the download asynchronously.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   // Browser Print
   const handlePrint = () => {
-    window.print();
+    // Close the dialog first so the printout shows the review, not this modal.
+    onClose();
+    setTimeout(() => window.print(), 150);
   };
 
   const textSummary = generateTextSummary();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Export game summary"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="flex flex-col w-full max-w-xl max-h-[90vh] rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl text-slate-100 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-800 bg-slate-900/90">
@@ -138,13 +191,14 @@ Reviewed with Review Lens • Approximation, not chess.com`;
               <Share2 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-bold text-base text-white">Export Game Summary</h2>
+              <h2 className="font-bold text-base text-slate-50">Export Game Summary</h2>
               <p className="text-xs text-slate-400">Share or download post-game review data</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+            aria-label="Close"
+            className="p-1 text-slate-400 hover:text-slate-50 rounded-lg hover:bg-slate-800 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -173,6 +227,11 @@ Reviewed with Review Lens • Approximation, not chess.com`;
                 )}
               </button>
             </div>
+            {copyError && (
+              <p className="text-[11px] text-rose-500">
+                Couldn't access the clipboard. Select the text below and copy it manually.
+              </p>
+            )}
             <pre className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap leading-relaxed select-all">
               {textSummary}
             </pre>
@@ -184,8 +243,8 @@ Reviewed with Review Lens • Approximation, not chess.com`;
             <button
               onClick={() => {
                 const pgnData = generateAnnotatedPgn();
-                const whiteName = headers.White.replace(/[^a-zA-Z0-9]/g, '_');
-                const blackName = headers.Black.replace(/[^a-zA-Z0-9]/g, '_');
+                const whiteName = headers.White.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 40) || 'White';
+                const blackName = headers.Black.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 40) || 'Black';
                 handleDownloadFile(
                   pgnData,
                   `${whiteName}_vs_${blackName}_reviewed.pgn`,
@@ -195,7 +254,7 @@ Reviewed with Review Lens • Approximation, not chess.com`;
               className="p-3 rounded-xl bg-slate-800/70 border border-slate-700 hover:border-emerald-500/80 hover:bg-slate-800 transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer group"
             >
               <FileCode className="w-5 h-5 text-emerald-400 group-hover:scale-110 transition-transform" />
-              <span className="font-semibold text-xs text-white">Annotated PGN</span>
+              <span className="font-semibold text-xs text-slate-50">Annotated PGN</span>
               <span className="text-[10px] text-slate-400">Includes [%eval] & NAGs</span>
             </button>
 
@@ -208,7 +267,7 @@ Reviewed with Review Lens • Approximation, not chess.com`;
               className="p-3 rounded-xl bg-slate-800/70 border border-slate-700 hover:border-emerald-500/80 hover:bg-slate-800 transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer group"
             >
               <Download className="w-5 h-5 text-sky-400 group-hover:scale-110 transition-transform" />
-              <span className="font-semibold text-xs text-white">JSON Data</span>
+              <span className="font-semibold text-xs text-slate-50">JSON Data</span>
               <span className="text-[10px] text-slate-400">Full raw review schema</span>
             </button>
 
@@ -218,7 +277,7 @@ Reviewed with Review Lens • Approximation, not chess.com`;
               className="p-3 rounded-xl bg-slate-800/70 border border-slate-700 hover:border-emerald-500/80 hover:bg-slate-800 transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer group"
             >
               <Printer className="w-5 h-5 text-purple-400 group-hover:scale-110 transition-transform" />
-              <span className="font-semibold text-xs text-white">Print / PDF</span>
+              <span className="font-semibold text-xs text-slate-50">Print / PDF</span>
               <span className="text-[10px] text-slate-400">Printable review summary</span>
             </button>
           </div>

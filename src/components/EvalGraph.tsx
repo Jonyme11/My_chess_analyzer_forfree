@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { CLASSIFICATION_META } from '../analysis/classificationConfig';
-import { AnalyzedMove, PositionEvaluation } from '../analysis/types';
+import { formatEvaluation } from '../analysis/math';
+import { AnalyzedMove, MoveClassification, PositionEvaluation } from '../analysis/types';
 
 export interface EvalGraphProps {
   evaluations: PositionEvaluation[];
@@ -9,13 +10,11 @@ export interface EvalGraphProps {
   onSelectPly: (ply: number) => void;
 }
 
-export const EvalGraph: React.FC<EvalGraphProps> = ({
-  evaluations,
-  moves,
-  currentPly,
-  onSelectPly,
-}) => {
+const MARKED: MoveClassification[] = ['brilliant', 'great', 'miss', 'mistake', 'blunder'];
+
+export const EvalGraph: React.FC<EvalGraphProps> = ({ evaluations, moves, currentPly, onSelectPly }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const isDragging = useRef(false);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   if (evaluations.length === 0) return null;
@@ -23,220 +22,138 @@ export const EvalGraph: React.FC<EvalGraphProps> = ({
   const totalPoints = evaluations.length;
   const svgWidth = 600;
   const svgHeight = 120;
-  const paddingX = 10;
-  const paddingY = 10;
-  const graphWidth = svgWidth - paddingX * 2;
-  const graphHeight = svgHeight - paddingY * 2;
 
-  // Convert ply index to X coordinate
-  const getX = (index: number) => {
-    if (totalPoints <= 1) return paddingX;
-    return paddingX + (index / (totalPoints - 1)) * graphWidth;
+  const getX = (index: number) => (totalPoints <= 1 ? 0 : (index / (totalPoints - 1)) * svgWidth);
+  // win% (0..100) -> y; 100% White = top
+  const getY = (winProb: number) => ((100 - Math.max(0, Math.min(100, winProb))) / 100) * svgHeight;
+
+  const midY = getY(50);
+  const linePath = evaluations
+    .map((e, idx) => `${idx === 0 ? 'M' : 'L'} ${getX(idx).toFixed(2)} ${getY(e.winProbabilityWhite).toFixed(2)}`)
+    .join(' ');
+  // White's share is the area under the curve (from the curve down to the bottom edge).
+  const whiteAreaPath = `${linePath} L ${getX(totalPoints - 1)} ${svgHeight} L 0 ${svgHeight} Z`;
+
+  const plyFromPointer = (clientX: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return 0;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return Math.round(ratio * (totalPoints - 1));
   };
 
-  // Convert win% (0 to 100) to Y coordinate (0% = bottom, 100% = top)
-  const getY = (winProb: number) => {
-    const clamped = Math.max(0, Math.min(100, winProb));
-    return paddingY + ((100 - clamped) / 100) * graphHeight;
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    isDragging.current = true;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    onSelectPly(plyFromPointer(e.clientX));
   };
 
-  const midY = getY(50); // 50% win probability line
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const ply = plyFromPointer(e.clientX);
+    if (isDragging.current) {
+      if (ply !== currentPly) onSelectPly(ply);
+    } else if (e.pointerType === 'mouse') {
+      setHoverIndex(ply);
+    }
+  };
 
-  // Build SVG path
-  const points = evaluations.map((e, idx) => ({
-    x: getX(idx),
-    y: getY(e.winProbabilityWhite),
-    eval: e,
-  }));
+  const endDrag = () => {
+    isDragging.current = false;
+  };
 
-  const pathD = points.reduce((acc, pt, idx) => {
-    return idx === 0 ? `M ${pt.x} ${pt.y}` : `${acc} L ${pt.x} ${pt.y}`;
-  }, '');
-
-  // White advantage area (between curve and midY, where y < midY)
-  const whiteAreaD = `${pathD} L ${getX(totalPoints - 1)} ${midY} L ${getX(0)} ${midY} Z`;
-
-  // Pointer interaction
-  const handlePointerAction = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const ratio = Math.max(0, Math.min(1, clickX / rect.width));
-    const targetPly = Math.round(ratio * (totalPoints - 1));
-    onSelectPly(targetPly);
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      e.stopPropagation();
+      onSelectPly(Math.max(0, currentPly - 1));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      e.stopPropagation();
+      onSelectPly(Math.min(totalPoints - 1, currentPly + 1));
+    }
   };
 
   const activeX = getX(currentPly);
   const activeY = getY(evaluations[currentPly]?.winProbabilityWhite ?? 50);
 
-  const hoverPly = hoverIndex !== null ? hoverIndex : currentPly;
-  const currentMove = hoverPly > 0 ? moves[hoverPly - 1] : null;
-  const currentEval = evaluations[hoverPly];
+  const shownPly = hoverIndex !== null ? hoverIndex : currentPly;
+  const shownMove = shownPly > 0 ? moves[shownPly - 1] : null;
+  const shownEval = evaluations[shownPly];
+  const totalMoves = moves.length > 0 ? moves[moves.length - 1].moveNumber : 0;
 
   return (
     <div className="w-full select-none bg-slate-900 border border-slate-800 rounded-xl p-3 shadow-md">
       <div className="flex items-center justify-between text-xs text-slate-400 mb-1.5 px-1 font-mono">
         <span className="font-semibold text-slate-300">Evaluation Graph</span>
-        {currentEval && (
+        {shownEval && (
           <div className="flex items-center gap-1.5">
-            {currentMove && (
+            {shownMove && (
               <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-sans font-medium text-[11px]">
-                {Math.floor((hoverPly - 1) / 2) + 1}.{hoverPly % 2 === 1 ? '' : '..'}{currentMove.san}
+                {shownMove.moveNumber}.{shownMove.turn === 'w' ? '' : '..'}
+                {shownMove.san}
               </span>
             )}
-            <span className="font-bold text-slate-200">
-              {currentEval.mate !== undefined
-                ? `M${Math.abs(currentEval.mate)}`
-                : `${(currentEval.scoreNormalizedWhite / 100 >= 0 ? '+' : '') + (currentEval.scoreNormalizedWhite / 100).toFixed(1)}`}
-            </span>
-            <span className="text-[11px] text-slate-500">
-              ({Math.round(currentEval.winProbabilityWhite)}% W)
-            </span>
+            <span className="font-bold text-slate-200">{formatEvaluation(shownEval)}</span>
+            <span className="text-[11px] text-slate-500">({Math.round(shownEval.winProbabilityWhite)}% W)</span>
           </div>
         )}
       </div>
 
       <div
         ref={containerRef}
-        onPointerDown={handlePointerAction}
-        onPointerMove={(e) => {
-          if (!containerRef.current) return;
-          const rect = containerRef.current.getBoundingClientRect();
-          const clickX = e.clientX - rect.left;
-          const ratio = Math.max(0, Math.min(1, clickX / rect.width));
-          setHoverIndex(Math.round(ratio * (totalPoints - 1)));
+        role="slider"
+        tabIndex={0}
+        aria-label="Evaluation timeline"
+        aria-valuemin={0}
+        aria-valuemax={totalPoints - 1}
+        aria-valuenow={currentPly}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onPointerLeave={() => {
+          setHoverIndex(null);
         }}
-        onPointerLeave={() => setHoverIndex(null)}
-        className="relative w-full h-24 cursor-pointer touch-none"
+        onKeyDown={handleKeyDown}
+        className="relative w-full h-24 cursor-pointer touch-none rounded-md overflow-hidden focus:outline-2 focus:outline-emerald-500"
       >
-        <svg
-          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          preserveAspectRatio="none"
-          className="w-full h-full overflow-visible"
-        >
-          <defs>
-            {/* White advantage gradient */}
-            <linearGradient id="whiteAdvGradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#10b981" stop-opacity="0.45" />
-              <stop offset="100%" stop-color="#10b981" stop-opacity="0.05" />
-            </linearGradient>
-            {/* Black advantage gradient */}
-            <linearGradient id="blackAdvGradient" x1="0" y1="1" x2="0" y2="0">
-              <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.35" />
-              <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.05" />
-            </linearGradient>
-          </defs>
+        <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} preserveAspectRatio="none" className="w-full h-full block">
+          {/* Black's share (background) and White's share (area under the curve) */}
+          <rect x={0} y={0} width={svgWidth} height={svgHeight} fill="#27272a" />
+          <path d={whiteAreaPath} fill="#e2e8f0" />
 
-          {/* Background grid */}
-          <rect x={paddingX} y={paddingY} width={graphWidth} height={graphHeight} fill="#0b1120" rx="6" />
+          {/* 50% line */}
+          <line x1={0} y1={midY} x2={svgWidth} y2={midY} stroke="#64748b" strokeWidth="1" strokeDasharray="4,4" vectorEffect="non-scaling-stroke" />
 
-          {/* 50% Win Even-Line */}
-          <line
-            x1={paddingX}
-            y1={midY}
-            x2={svgWidth - paddingX}
-            y2={midY}
-            stroke="#334155"
-            strokeWidth="1"
-            strokeDasharray="4,4"
-          />
+          {/* Main curve */}
+          <path d={linePath} fill="none" stroke="#94a3b8" strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
 
-          {/* Area Fill */}
-          <path d={whiteAreaD} fill="url(#whiteAdvGradient)" />
-
-          {/* Main Curve Line */}
-          <path
-            d={pathD}
-            fill="none"
-            stroke="#94a3b8"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-
-          {/* Key Moment Markers on Graph */}
-          {moves.map((m, i) => {
-            const plyIdx = i + 1;
-            const x = getX(plyIdx);
-            const y = getY(evaluations[plyIdx]?.winProbabilityWhite ?? 50);
-
-            if (m.classification === 'brilliant') {
-              return (
-                <polygon
-                  key={plyIdx}
-                  points={`${x},${y - 5} ${x + 4},${y} ${x},${y + 5} ${x - 4},${y}`}
-                  fill="#06b6d4"
-                  stroke="#ffffff"
-                  strokeWidth="1"
-                />
-              );
-            }
-            if (m.classification === 'blunder') {
-              return (
-                <circle
-                  key={plyIdx}
-                  cx={x}
-                  cy={y}
-                  r="3.5"
-                  fill="#ef4444"
-                  stroke="#ffffff"
-                  strokeWidth="1"
-                />
-              );
-            }
-            if (m.classification === 'miss') {
-              return (
-                <circle
-                  key={plyIdx}
-                  cx={x}
-                  cy={y}
-                  r="3.5"
-                  fill="#ec4899"
-                  stroke="#ffffff"
-                  strokeWidth="1"
-                />
-              );
-            }
-            if (m.classification === 'great') {
-              return (
-                <circle
-                  key={plyIdx}
-                  cx={x}
-                  cy={y}
-                  r="3"
-                  fill="#0ea5e9"
-                  stroke="#ffffff"
-                  strokeWidth="1"
-                />
-              );
-            }
-            return null;
-          })}
-
-          {/* Active Move Cursor Line */}
-          <line
-            x1={activeX}
-            y1={paddingY}
-            x2={activeX}
-            y2={svgHeight - paddingY}
-            stroke="#38bdf8"
-            strokeWidth="2"
-          />
-          <circle
-            cx={activeX}
-            cy={activeY}
-            r="4.5"
-            fill="#38bdf8"
-            stroke="#ffffff"
-            strokeWidth="1.5"
-          />
+          {/* Active move cursor */}
+          <line x1={activeX} y1={0} x2={activeX} y2={svgHeight} stroke="#0ea5e9" strokeWidth="2" vectorEffect="non-scaling-stroke" />
         </svg>
+
+        {/* Markers are HTML so they stay round despite the non-uniform SVG scaling */}
+        {moves.map((m) => {
+          if (!MARKED.includes(m.classification)) return null;
+          const left = (getX(m.ply) / svgWidth) * 100;
+          const top = (getY(evaluations[m.ply]?.winProbabilityWhite ?? 50) / svgHeight) * 100;
+          return (
+            <span
+              key={m.ply}
+              className="absolute w-2 h-2 rounded-full border border-white -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ left: `${left}%`, top: `${top}%`, backgroundColor: CLASSIFICATION_META[m.classification].color }}
+            />
+          );
+        })}
+        <span
+          className="absolute w-2.5 h-2.5 rounded-full bg-sky-500 border-2 border-white -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+          style={{ left: `${(activeX / svgWidth) * 100}%`, top: `${(activeY / svgHeight) * 100}%` }}
+        />
       </div>
 
       <div className="flex items-center justify-between text-[10px] text-slate-500 mt-1 font-mono">
         <span>Start</span>
-        <span>Tap timeline to jump</span>
-        <span>Move {Math.ceil(totalPoints / 2)}</span>
+        <span>Tap or drag to jump</span>
+        <span>Move {totalMoves}</span>
       </div>
     </div>
   );

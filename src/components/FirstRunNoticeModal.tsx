@@ -13,14 +13,14 @@ export const FirstRunNoticeModal: React.FC<FirstRunNoticeModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs">
       <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl text-slate-100 space-y-4">
         <div className="flex items-center gap-3">
           <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white">Welcome to Review Lens</h2>
+            <h2 className="text-base font-bold text-slate-50">Welcome to Review Lens</h2>
             <p className="text-xs text-slate-400">Post-Game Chess Analysis & Learning</p>
           </div>
         </div>

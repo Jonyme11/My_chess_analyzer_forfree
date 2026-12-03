@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatEvaluation } from '../analysis/math';
 import { PositionEvaluation } from '../analysis/types';
 
 export interface EvalBarProps {
@@ -7,6 +8,9 @@ export interface EvalBarProps {
   compact?: boolean;
 }
 
+const WHITE_HEX = '#f8fafc';
+const BLACK_HEX = '#18181b';
+
 export const EvalBar: React.FC<EvalBarProps> = ({
   evaluation,
   orientation = 'white',
@@ -14,25 +18,8 @@ export const EvalBar: React.FC<EvalBarProps> = ({
 }) => {
   const winPercent = evaluation ? evaluation.winProbabilityWhite : 50;
   const isFlipped = orientation === 'black';
-
-  // Format evaluation text
-  let scoreText = '0.0';
-  let isMate = false;
-
-  if (evaluation) {
-    if (evaluation.mate !== undefined) {
-      isMate = true;
-      scoreText = `M${Math.abs(evaluation.mate)}`;
-    } else {
-      const pawns = evaluation.scoreNormalizedWhite / 100;
-      scoreText = (pawns >= 0 ? '+' : '') + pawns.toFixed(1);
-    }
-  }
-
-  // Display percentage for white portion
-  // If orientation is white: white is at the bottom, black is at the top
-  // In a vertical column, height of white is winPercent%
-  const whiteHeightPercent = isFlipped ? 100 - winPercent : winPercent;
+  const scoreText = evaluation ? formatEvaluation(evaluation) : '0.0';
+  const whiteAhead = winPercent >= 50;
 
   if (compact) {
     return (
@@ -40,63 +27,52 @@ export const EvalBar: React.FC<EvalBarProps> = ({
         <span className="font-mono font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-200">
           {scoreText}
         </span>
-        <div className="flex-1 h-2 rounded-full overflow-hidden bg-slate-700 flex">
-          <div
-            className="bg-slate-100 transition-all duration-300 h-full"
-            style={{ width: `${winPercent}%` }}
-          />
-          <div
-            className="bg-slate-900 transition-all duration-300 h-full"
-            style={{ width: `${100 - winPercent}%` }}
-          />
+        <div className="flex-1 h-2 rounded-full overflow-hidden flex" style={{ backgroundColor: BLACK_HEX }}>
+          <div className="transition-all duration-300 h-full" style={{ width: `${winPercent}%`, backgroundColor: WHITE_HEX }} />
         </div>
-        <span className="text-[11px] text-slate-400 font-mono">
-          {Math.round(winPercent)}% W
-        </span>
+        <span className="text-[11px] text-slate-400 font-mono">{Math.round(winPercent)}% W</span>
       </div>
     );
   }
 
+  // The side at the bottom of the board is at the bottom of the bar.
+  const bottomIsWhite = !isFlipped;
+  const bottomPercent = bottomIsWhite ? winPercent : 100 - winPercent;
+  // Show the score at the end of the bar belonging to the side that is ahead.
+  const labelAtBottom = whiteAhead === bottomIsWhite;
+  const labelStyle = whiteAhead
+    ? { backgroundColor: WHITE_HEX, color: BLACK_HEX }
+    : { backgroundColor: BLACK_HEX, color: WHITE_HEX };
+
   return (
-    <div className="flex flex-col items-center h-full min-h-[300px] max-h-[560px] gap-1 select-none">
-      {/* Top score label (when Black is winning) */}
-      <div className="h-4 flex items-center justify-center">
-        {((!isFlipped && winPercent < 48) || (isFlipped && winPercent > 52)) && (
-          <span className="font-mono text-[10px] font-bold px-1 py-0.5 rounded bg-slate-900 text-slate-200 border border-slate-700 shadow-xs">
-            {scoreText}
-          </span>
-        )}
-      </div>
-
-      {/* Thin Bar Container */}
+    <div
+      className="relative h-full w-5 sm:w-6 rounded-md overflow-hidden border border-slate-700/80 shadow-md select-none flex flex-col"
+      style={{ backgroundColor: bottomIsWhite ? BLACK_HEX : WHITE_HEX }}
+      role="img"
+      aria-label={`Evaluation ${scoreText}, ${Math.round(winPercent)}% White win chance`}
+      title={`Evaluation: ${scoreText} (${Math.round(winPercent)}% White win chance)`}
+    >
+      <div className="flex-1" />
       <div
-        className="relative flex-1 w-3 sm:w-3.5 rounded-full overflow-hidden bg-slate-900 border border-slate-700/80 shadow-md flex flex-col justify-end"
-        title={`Evaluation: ${scoreText} (${Math.round(winPercent)}% White win chance)`}
+        className="w-full transition-all duration-300 ease-out"
+        style={{
+          height: `${bottomPercent}%`,
+          backgroundColor: bottomIsWhite ? WHITE_HEX : BLACK_HEX,
+        }}
+      />
+
+      {/* 50% neutral tick */}
+      <div className="absolute top-1/2 left-0 right-0 h-px bg-slate-500/60 pointer-events-none" />
+
+      {/* Score label */}
+      <span
+        className={`absolute left-0 right-0 text-center font-mono font-bold leading-none text-[8px] sm:text-[9px] py-0.5 pointer-events-none ${
+          labelAtBottom ? 'bottom-0.5' : 'top-0.5'
+        }`}
+        style={labelStyle}
       >
-        {/* Black side (top portion) */}
-        <div
-          className="w-full bg-[#18181b] transition-all duration-300 ease-out"
-          style={{ height: `${100 - whiteHeightPercent}%` }}
-        />
-
-        {/* White side (bottom portion) */}
-        <div
-          className="w-full bg-[#f8fafc] transition-all duration-300 ease-out"
-          style={{ height: `${whiteHeightPercent}%` }}
-        />
-
-        {/* 50% neutral tick */}
-        <div className="absolute top-1/2 left-0 right-0 h-[1.5px] bg-slate-500/50 pointer-events-none" />
-      </div>
-
-      {/* Bottom score label (when White is winning or equal) */}
-      <div className="h-4 flex items-center justify-center">
-        {((!isFlipped && winPercent >= 48) || (isFlipped && winPercent <= 52)) && (
-          <span className="font-mono text-[10px] font-bold px-1 py-0.5 rounded bg-white text-slate-900 border border-slate-300 shadow-xs">
-            {scoreText}
-          </span>
-        )}
-      </div>
+        {scoreText.replace(/^\+/, '')}
+      </span>
     </div>
   );
 };
