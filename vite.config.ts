@@ -5,8 +5,12 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+// Set BASE_PATH when hosting under a sub-path, e.g. GitHub Pages: BASE_PATH=/My_chess_analyzer_forfree/
+const base = (process.env.BASE_PATH || '/').replace(/\/?$/, '/');
+
 export default defineConfig(() => {
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -42,30 +46,30 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['apple-touch-icon.png', 'icon.svg', 'stockfish.js', 'stockfish.wasm'],
         manifest: {
-          id: '/',
+          id: base,
           name: 'Review Lens - Chess Game Review',
           short_name: 'ReviewLens',
           description: 'Post-game chess review with eval graph, per-move classifications, and accuracy powered by on-device Stockfish.',
           theme_color: '#0f172a',
           background_color: '#090d16',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: base,
+          scope: base,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: 'pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: 'pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: 'pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

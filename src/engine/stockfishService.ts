@@ -4,6 +4,12 @@ import { MultiPvInfo, PositionEvaluation } from '../analysis/types';
 
 export type EngineStatus = 'loading' | 'ready' | 'error';
 
+/** Resolves a file in /public against the app's base path (e.g. "/" or "/My_chess_analyzer_forfree/"). */
+function assetUrl(file: string): string {
+  const base = import.meta.env?.BASE_URL || '/';
+  return new URL(base + file, window.location.href).href;
+}
+
 /**
  * Parses one UCI "info" line. Returns null for lines that carry no usable score
  * (e.g. "info string ...", "info currmove ...", or bound-only scores).
@@ -111,17 +117,21 @@ export class StockfishService {
       };
 
       // Strategy 1: primary Stockfish 19 Lite WASM
-      createdWorker = await tryWorker('/stockfish.js#/stockfish.wasm', 8000, 'Primary WASM worker');
+      createdWorker = await tryWorker(
+        `${assetUrl('stockfish.js')}#${assetUrl('stockfish.wasm')}`,
+        8000,
+        'Primary WASM worker'
+      );
 
       // Strategy 2: Blob URL copy of the WASM loader (for CSP/sandbox setups that block direct workers)
       if (!createdWorker) {
         try {
-          const scriptRes = await fetch('/stockfish.js');
+          const scriptRes = await fetch(assetUrl('stockfish.js'));
           if (scriptRes.ok) {
             const blob = new Blob([await scriptRes.text()], { type: 'application/javascript' });
             const blobUrl = URL.createObjectURL(blob);
             // The blob has no base URL, so the wasm path must be absolute.
-            const wasmUrl = new URL('/stockfish.wasm', window.location.href).href;
+            const wasmUrl = assetUrl('stockfish.wasm');
             createdWorker = await tryWorker(`${blobUrl}#${wasmUrl}`, 8000, 'Blob URL WASM worker');
             if (!createdWorker) URL.revokeObjectURL(blobUrl);
           }
@@ -132,7 +142,7 @@ export class StockfishService {
 
       // Strategy 3: pure JS ASM build (slow, but works without WebAssembly)
       if (!createdWorker) {
-        createdWorker = await tryWorker('/stockfish-19-asm.js', 15000, 'Fallback ASM worker');
+        createdWorker = await tryWorker(assetUrl('stockfish-19-asm.js'), 15000, 'Fallback ASM worker');
       }
 
       if (!createdWorker) {
