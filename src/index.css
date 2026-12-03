@@ -34,6 +34,40 @@ body {
   color: var(--color-slate-100);
 }
 
+/* Board: the moved piece slides in from its origin square; the quality marker pops in after it. */
+@keyframes piece-slide {
+  from {
+    transform: translate(var(--slide-x, 0), var(--slide-y, 0));
+  }
+  to {
+    transform: translate(0, 0);
+  }
+}
+.piece-slide {
+  animation: piece-slide 160ms ease-out;
+  z-index: 5;
+}
+@keyframes marker-pop {
+  0% {
+    transform: scale(0);
+  }
+  70% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.move-marker {
+  animation: marker-pop 220ms ease-out 140ms both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .piece-slide,
+  .move-marker {
+    animation: none;
+  }
+}
+
 /* Print / "Save as PDF": print only the review content, without chrome or dialogs. */
 @media print {
   header,

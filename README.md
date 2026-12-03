@@ -42,4 +42,5 @@ In manual comparisons with chess.com's Game Review across 20 classical and rapid
 ## 📜 License & Open-Source Attributions
 - **Stockfish:** Licensed under the [GNU General Public License v3 (GPLv3)](https://www.gnu.org/licenses/gpl-3.0.html). Source code is available at [official-stockfish/Stockfish](https://github.com/official-stockfish/Stockfish). Stockfish.js compiled by Niklas Fiekas.
 - **Opening Book:** Derived from `lichess-org/chess-openings` (Creative Commons CC0).
+- **Chess Pieces:** "Cburnett" set by Colin M.L. Burnett, GPLv2+ (via Lichess's `chessground`). Files in `src/assets/pieces/`.
 - **Review Lens Application:** MIT License.
