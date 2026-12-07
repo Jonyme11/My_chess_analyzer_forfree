@@ -53,9 +53,9 @@ export class StockfishService {
   /** Rejects the in-flight search (used when the worker crashes or is destroyed). */
   private abortActiveSearch: ((err: Error) => void) | null = null;
 
-  constructor() {
+  constructor(autoInit = true) {
     // Proactively initialize engine in background
-    if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
+    if (autoInit && typeof window !== 'undefined' && typeof Worker !== 'undefined') {
       this.init().catch((err) => {
         console.error('Initial Stockfish worker load failed:', err);
       });
@@ -418,3 +418,24 @@ export class StockfishService {
 }
 
 export const stockfish = new StockfishService();
+
+/** Extra engines (each its own single-threaded worker) used to analyse positions in parallel. */
+const helperEngines: StockfishService[] = [];
+
+/** How many engines to run at once: one per spare CPU core, capped to keep memory modest. */
+export function recommendedEngineCount(): number {
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2;
+  return Math.max(1, Math.min(ENGINE_CONFIG.maxParallelEngines, cores - 1));
+}
+
+/** The main engine plus up to `size - 1` helpers, created on first use and reused afterwards. */
+export function getEnginePool(size = recommendedEngineCount()): StockfishService[] {
+  while (helperEngines.length < size - 1) helperEngines.push(new StockfishService(false));
+  return [stockfish, ...helperEngines.slice(0, Math.max(0, size - 1))];
+}
+
+/** Cancels the running analysis on every engine. */
+export function cancelAllAnalysis(): void {
+  stockfish.cancelAnalysis();
+  for (const helper of helperEngines) helper.cancelAnalysis();
+}

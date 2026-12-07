@@ -34,7 +34,7 @@ import { PlayerStatsCard } from './components/PlayerStatsCard';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReviewControls } from './components/ReviewControls';
-import { EngineStatus, stockfish } from './engine/stockfishService';
+import { cancelAllAnalysis, EngineStatus, stockfish } from './engine/stockfishService';
 import { readStorage, writeStorage } from './utils/storage';
 
 const THEME_KEY = 'review_lens_theme';
@@ -163,7 +163,7 @@ export default function App() {
   };
 
   const handleAnalyze = async ({ pgn, depth, allowUnfinished, orientation }: AnalyzeRequest) => {
-    stockfish.cancelAnalysis();
+    cancelAllAnalysis();
     const runId = ++analysisRunRef.current;
 
     setIsPlaying(false);
@@ -202,7 +202,7 @@ export default function App() {
 
   const handleCancelAnalysis = () => {
     analysisRunRef.current++;
-    stockfish.cancelAnalysis();
+    cancelAllAnalysis();
     setIsAnalyzing(false);
     setAnalysisProgress(null);
   };
