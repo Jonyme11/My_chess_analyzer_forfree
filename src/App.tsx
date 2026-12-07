@@ -2,11 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   BarChart3,
-  Compass,
   Info,
   ListOrdered,
   Moon,
-  PlusCircle,
+  Plus,
   Share2,
   Shield,
   Sparkles,
@@ -14,15 +13,19 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { CLASSIFICATION_META } from './analysis/classificationConfig';
 import { AnalysisProgress, analyzeGame } from './analysis/gameAnalyzer';
+import { formatEvaluation } from './analysis/math';
 import { GameReviewResult } from './analysis/types';
 import { AboutModal } from './components/AboutModal';
 import { ChessBoard } from './components/ChessBoard';
-import { ClassificationBadge } from './components/ClassificationBadge';
+import { ClassificationIcon } from './components/ClassificationBadge';
 import { EvalBar } from './components/EvalBar';
 import { EvalGraph } from './components/EvalGraph';
 import { ExportModal } from './components/ExportModal';
 import { FirstRunNoticeModal } from './components/FirstRunNoticeModal';
+import { AnalyzeRequest } from './components/GameImporter';
+import { HomeScreen } from './components/HomeScreen';
 import { ImportModal } from './components/ImportModal';
 import { KeyMoments } from './components/KeyMoments';
 import { MoveList } from './components/MoveList';
@@ -31,28 +34,24 @@ import { PlayerStatsCard } from './components/PlayerStatsCard';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReviewControls } from './components/ReviewControls';
-import { getInitialReview } from './data/preloadedReview';
-import { SAMPLE_GAMES } from './data/sampleGames';
 import { EngineStatus, stockfish } from './engine/stockfishService';
+import { readStorage, writeStorage } from './utils/storage';
 
 const THEME_KEY = 'review_lens_theme';
 const FIRST_RUN_KEY = 'review_lens_first_run_accepted';
-
-function readStorage(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // Storage may be unavailable (private mode, blocked site data); the app still works.
-  }
-}
+const VERDICT: Record<string, string> = {
+  brilliant: 'is brilliant',
+  great: 'is a great move',
+  best: 'is best',
+  excellent: 'is excellent',
+  good: 'is good',
+  book: 'is a book move',
+  inaccuracy: 'is an inaccuracy',
+  mistake: 'is a mistake',
+  miss: 'is a miss',
+  blunder: 'is a blunder',
+};
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 function getInitialDarkMode(): boolean {
   const saved = readStorage(THEME_KEY);
@@ -63,11 +62,50 @@ function getInitialDarkMode(): boolean {
     : true;
 }
 
+/** Name / rating / accuracy strip shown above and below the board, like on chess sites. */
+const PlayerBar: React.FC<{ review: GameReviewResult; color: 'white' | 'black' }> = ({ review, color }) => {
+  const isWhite = color === 'white';
+  const name = isWhite ? review.headers.White : review.headers.Black;
+  const elo = isWhite ? review.headers.WhiteElo : review.headers.BlackElo;
+  const stats = isWhite ? review.white : review.black;
+  const result = review.headers.Result;
+  const score =
+    result === '1/2-1/2' ? '½' : result === '1-0' ? (isWhite ? '1' : '0') : result === '0-1' ? (isWhite ? '0' : '1') : null;
+
+  return (
+    <div className="flex items-center gap-2 px-1 py-1 min-w-0">
+      <span
+        className={`w-7 h-7 rounded-md shrink-0 border ${
+          isWhite ? 'bg-[#f5f5f4] border-stone-400' : 'bg-[#262421] border-stone-600'
+        }`}
+        aria-hidden
+      />
+      <span className="font-semibold text-sm text-slate-50 truncate">{name || (isWhite ? 'White' : 'Black')}</span>
+      {elo && <span className="text-xs text-slate-400 shrink-0">({elo})</span>}
+      <span className="ml-auto flex items-center gap-1.5 shrink-0">
+        <span
+          className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-800 text-slate-100"
+          title="Accuracy"
+        >
+          {stats.accuracy.toFixed(1)}%
+        </span>
+        {score && (
+          <span
+            className={`text-xs font-bold w-6 text-center rounded-md py-0.5 ${
+              score === '1' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-400'
+            }`}
+            title="Result"
+          >
+            {score}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+};
+
 export default function App() {
-  // Start with an illustrative demo review so the UI isn't empty; it is clearly labelled
-  // as demo data and the user can run real Stockfish analysis on it in one tap.
-  const [reviewResult, setReviewResult] = useState<GameReviewResult | null>(getInitialReview);
-  const [isDemoReview, setIsDemoReview] = useState(true);
+  const [reviewResult, setReviewResult] = useState<GameReviewResult | null>(null);
   const [currentPly, setCurrentPly] = useState<number>(0);
   const [boardOrientation, setBoardOrientation] = useState<'white' | 'black'>('white');
   const [showBestMoveArrow, setShowBestMoveArrow] = useState(false);
@@ -79,18 +117,11 @@ export default function App() {
     () => readStorage(FIRST_RUN_KEY) !== 'true'
   );
   const [isDarkMode, setIsDarkMode] = useState(getInitialDarkMode);
-
-  // Autoplay state - stopped on move tap, pause, or end of game
   const [isPlaying, setIsPlaying] = useState(false);
-
-  // Engine status indicator state
   const [engineStatus, setEngineStatus] = useState<EngineStatus>(stockfish.getStatus());
   const [engineError, setEngineError] = useState<string | null>(stockfish.getLastError());
-
-  // Active side tab
   const [activeTab, setActiveTab] = useState<'moves' | 'stats' | 'moments'>('moves');
 
-  // Analysis state
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
@@ -105,7 +136,6 @@ export default function App() {
     isFirstRunNoticeOpen ||
     isAnalyzing;
 
-  // Listen to engine status changes
   useEffect(() => {
     return stockfish.onStatusChange((status, error) => {
       setEngineStatus(status);
@@ -113,10 +143,8 @@ export default function App() {
     });
   }, []);
 
-  // Sync theme with dark class on <html> and remember the choice
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle('dark', isDarkMode);
+    document.documentElement.classList.toggle('dark', isDarkMode);
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', isDarkMode ? '#0f172a' : '#f8fafc');
@@ -134,21 +162,14 @@ export default function App() {
     setIsFirstRunNoticeOpen(false);
   };
 
-  const handleAnalyzePgn = async (pgn: string, depth = 14, allowUnfinished = false) => {
-    // Cancel any previous job immediately so the worker is free for this one
+  const handleAnalyze = async ({ pgn, depth, allowUnfinished, orientation }: AnalyzeRequest) => {
     stockfish.cancelAnalysis();
     const runId = ++analysisRunRef.current;
 
     setIsPlaying(false);
     setIsAnalyzing(true);
     setAnalysisError(null);
-    setAnalysisProgress({
-      currentPly: 0,
-      totalPlies: 0,
-      percentage: 1,
-      status: 'parsing',
-      depth,
-    });
+    setAnalysisProgress({ currentPly: 0, totalPlies: 0, percentage: 1, status: 'parsing', depth });
     setIsImportModalOpen(false);
 
     try {
@@ -162,16 +183,15 @@ export default function App() {
 
       if (analysisRunRef.current !== runId) return;
       setReviewResult(result);
-      setIsDemoReview(false);
       setCurrentPly(0);
-      setBoardOrientation('white');
+      setBoardOrientation(orientation ?? 'white');
+      setShowBestMoveArrow(false);
       setActiveTab('moves');
+      window.scrollTo({ top: 0 });
     } catch (err: unknown) {
       if (analysisRunRef.current !== runId) return;
       const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.toLowerCase().includes('cancelled')) {
-        setAnalysisError(msg);
-      }
+      if (!msg.toLowerCase().includes('cancelled')) setAnalysisError(msg);
     } finally {
       if (analysisRunRef.current === runId) {
         setIsAnalyzing(false);
@@ -193,12 +213,16 @@ export default function App() {
     });
   };
 
+  const goHome = () => {
+    setIsPlaying(false);
+    setReviewResult(null);
+    setAnalysisError(null);
+  };
+
   const totalPlies = reviewResult?.totalPlies ?? 0;
 
   const selectPly = useCallback(
-    (ply: number) => {
-      setCurrentPly(Math.max(0, Math.min(totalPlies, ply)));
-    },
+    (ply: number) => setCurrentPly(Math.max(0, Math.min(totalPlies, ply))),
     [totalPlies]
   );
 
@@ -212,22 +236,16 @@ export default function App() {
 
   const stopPlay = useCallback(() => setIsPlaying(false), []);
   const togglePlay = useCallback(() => {
-    // Restart from the beginning if play is pressed at the end of the game.
     if (!isPlaying && currentPly >= totalPlies) setCurrentPly(0);
     setIsPlaying(!isPlaying);
   }, [isPlaying, currentPly, totalPlies]);
 
-  // Derive current FEN and move
   const currentMove =
     reviewResult && currentPly > 0 ? reviewResult.moves[currentPly - 1] ?? null : null;
-
   const currentFen = currentMove
     ? currentMove.fenAfter
-    : reviewResult?.evaluations[0]?.fen ||
-      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-
+    : reviewResult?.evaluations[0]?.fen || START_FEN;
   const currentEval = reviewResult?.evaluations[currentPly] ?? null;
-
   const lastMoveHighlight = currentMove ? { from: currentMove.from, to: currentMove.to } : null;
 
   const showBestMoveHint =
@@ -236,123 +254,96 @@ export default function App() {
     currentMove.bestMoveUci !== currentMove.uci &&
     currentMove.classification !== 'book';
 
-  const headerButtonClass =
-    'p-1.5 rounded-lg border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors cursor-pointer';
+  const currentMeta = currentMove ? CLASSIFICATION_META[currentMove.classification] : null;
+
+  const iconButton =
+    'p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors cursor-pointer';
 
   const tabClass = (tab: typeof activeTab) =>
-    `flex-1 py-1.5 px-2 rounded-lg font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-      activeTab === tab ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-400 hover:text-slate-200'
+    `flex-1 py-2 px-2 rounded-lg font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+      activeTab === tab ? 'bg-slate-800 text-slate-50 shadow-xs' : 'text-slate-400 hover:text-slate-200'
     }`;
 
-  const metaParts = reviewResult
-    ? [reviewResult.headers.Event, reviewResult.headers.Date?.replace(/\.\?\?/g, '')].filter(Boolean)
-    : [];
+  const topColor = boardOrientation === 'white' ? 'black' : 'white';
+  const bottomColor = boardOrientation;
+  const dateText = reviewResult?.headers.Date?.replace(/\.\?\?/g, '').replace(/\?/g, '');
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 border-b backdrop-blur-md px-3 sm:px-6 py-2.5 transition-colors bg-slate-900/90 border-slate-800">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
-          {/* Logo & App Title */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 p-1 flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
-              <Compass className="w-5 h-5 text-white" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="font-black text-sm sm:text-base tracking-tight leading-none">
-                  Review Lens
-                </h1>
-                {/* Mandatory Disclaimer Badge */}
-                <span className="hidden md:inline text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 whitespace-nowrap">
-                  Approximation, not chess.com
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-400 hidden sm:block truncate">
-                On-device post-game analysis & accuracy powered by Stockfish WASM
-              </p>
-            </div>
-          </div>
+      <header className="sticky top-0 z-40 border-b backdrop-blur-md px-3 sm:px-6 h-14 flex items-center bg-slate-950/90 border-slate-800">
+        <div className="max-w-7xl w-full mx-auto flex items-center justify-between gap-2">
+          <button
+            onClick={goHome}
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+            title="Home"
+            aria-label="Review Lens home"
+          >
+            <span className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center shrink-0 text-white font-black text-lg leading-none">
+              ♞
+            </span>
+            <span className="font-black text-base tracking-tight">Review Lens</span>
+          </button>
 
-          {/* Action Buttons & Engine Status */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {engineStatus === 'loading' && (
-              <div
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-500 text-xs font-mono select-none"
-                title="Stockfish WASM engine is loading in a Web Worker..."
-              >
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                <span className="hidden sm:inline">Engine: loading</span>
-              </div>
-            )}
-            {engineStatus === 'ready' && (
-              <div
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-mono select-none"
-                title="Stockfish 19 WASM engine is ready"
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                <span className="hidden sm:inline">Engine: ready</span>
-              </div>
-            )}
-            {engineStatus === 'error' && (
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {engineStatus === 'error' ? (
               <button
                 onClick={handleRetryEngine}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-500 text-xs font-mono hover:bg-rose-500/25 transition-colors cursor-pointer"
-                title={engineError || 'Stockfish worker failed. Tap to retry.'}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-500 text-xs font-semibold hover:bg-rose-500/25 cursor-pointer"
+                title={engineError || 'Stockfish failed to start. Tap to retry.'}
               >
-                <span className="w-2 h-2 rounded-full bg-rose-500" />
-                <span className="hidden sm:inline">Engine error (retry)</span>
-                <span className="sm:hidden">Retry</span>
+                <AlertCircle className="w-3.5 h-3.5" />
+                <span>Engine error · retry</span>
               </button>
+            ) : (
+              <span
+                className="hidden sm:flex items-center gap-1.5 px-2 text-xs text-slate-400 select-none"
+                title={engineStatus === 'ready' ? 'Stockfish is ready' : 'Stockfish is loading'}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    engineStatus === 'ready' ? 'bg-emerald-500' : 'bg-amber-400 animate-pulse'
+                  }`}
+                />
+                Stockfish {engineStatus === 'ready' ? 'ready' : 'loading'}
+              </span>
             )}
 
             <PWAInstallButton />
 
-            {/* Export Summary Button */}
-            <button
-              onClick={() => setIsExportModalOpen(true)}
-              disabled={!reviewResult}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-40 border-slate-700 bg-slate-800/90 hover:bg-slate-700 text-slate-200"
-              title="Export game summary, PGN, or JSON"
-            >
-              <Share2 className="w-3.5 h-3.5 text-emerald-500" />
-              <span>Export</span>
-            </button>
+            {reviewResult && (
+              <>
+                <button
+                  onClick={() => setIsExportModalOpen(true)}
+                  className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                  title="Export summary, PGN or JSON"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span className="hidden sm:inline">Export</span>
+                </button>
+                <button
+                  onClick={() => setIsImportModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>
+                    New<span className="hidden sm:inline"> game</span>
+                  </span>
+                </button>
+              </>
+            )}
 
-            {/* Import Game Button */}
-            <button
-              onClick={() => setIsImportModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-            >
-              <PlusCircle className="w-3.5 h-3.5" />
-              <span>
-                Import<span className="hidden sm:inline"> Game</span>
-              </span>
-            </button>
-
-            {/* Light / Dark Mode Toggle */}
             <button
               onClick={toggleTheme}
-              className={headerButtonClass}
-              title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className={iconButton}
+              title={isDarkMode ? 'Light mode' : 'Dark mode'}
               aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
             >
               {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-
-            <button
-              onClick={() => setIsPrivacyModalOpen(true)}
-              className={`${headerButtonClass} hidden sm:block`}
-              title="Privacy Policy (100% on-device)"
-              aria-label="Privacy policy"
-            >
-              <Shield className="w-4 h-4" />
-            </button>
-
             <button
               onClick={() => setIsAboutModalOpen(true)}
-              className={headerButtonClass}
-              title="About & Stockfish GPLv3 License"
+              className={iconButton}
+              title="About"
               aria-label="About"
             >
               <Info className="w-4 h-4" />
@@ -361,7 +352,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Analysis In-Progress Modal */}
       {isAnalyzing && analysisProgress && (
         <div
           role="dialog"
@@ -373,17 +363,14 @@ export default function App() {
             <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center animate-pulse">
               <Zap className="w-6 h-6" />
             </div>
-
             <div>
               <h3 className="font-bold text-sm">
-                {engineStatus === 'loading' ? 'Starting Stockfish…' : 'Evaluating Game with Stockfish'}
+                {engineStatus === 'loading' ? 'Starting Stockfish…' : 'Reviewing your game'}
               </h3>
               <p className="text-xs text-slate-400 mt-1">
-                Depth {analysisProgress.depth} • {analysisProgress.currentMoveSan || 'Analyzing lines...'}
+                Depth {analysisProgress.depth} · {analysisProgress.currentMoveSan || 'Reading moves…'}
               </p>
             </div>
-
-            {/* Progress bar */}
             <div className="space-y-1.5">
               <div
                 className="h-2.5 w-full bg-slate-800 rounded-full overflow-hidden"
@@ -398,7 +385,7 @@ export default function App() {
                 />
               </div>
               <div className="flex justify-between text-[11px] font-mono text-slate-400">
-                <span>{analysisProgress.percentage}% complete</span>
+                <span>{analysisProgress.percentage}%</span>
                 {analysisProgress.totalPlies > 0 && (
                   <span>
                     {analysisProgress.currentPly} / {analysisProgress.totalPlies} positions
@@ -406,20 +393,17 @@ export default function App() {
                 )}
               </div>
             </div>
-
             <button
               onClick={handleCancelAnalysis}
               className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-slate-50 text-xs font-medium transition-colors cursor-pointer"
             >
-              Cancel Analysis
+              Cancel
             </button>
           </div>
         </div>
       )}
 
-      {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 flex flex-col gap-4">
-        {/* Error banner if present */}
         {analysisError && (
           <div
             role="alert"
@@ -439,115 +423,46 @@ export default function App() {
           </div>
         )}
 
-        {/* Demo data notice */}
-        {reviewResult && isDemoReview && (
-          <div className="no-print p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-300 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <span>
-              <strong>Demo review:</strong> the evaluations and labels below are illustrative, not
-              real engine output. Run Stockfish on this game or import your own.
-            </span>
-            <button
-              onClick={() => handleAnalyzePgn(SAMPLE_GAMES[0].pgn, 14, true)}
-              disabled={isAnalyzing || engineStatus === 'error'}
-              className="shrink-0 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition-colors cursor-pointer disabled:opacity-40"
-            >
-              Analyze with Stockfish
-            </button>
-          </div>
-        )}
-
-        {/* Game Title & Metadata Bar */}
-        {reviewResult && (
-          <div className="p-3 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs transition-colors bg-slate-900 border-slate-800">
-            <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <span className="font-bold text-sm text-slate-50 break-words">
-                {reviewResult.headers.White}
-                {reviewResult.headers.WhiteElo ? ` (${reviewResult.headers.WhiteElo})` : ''} vs{' '}
-                {reviewResult.headers.Black}
-                {reviewResult.headers.BlackElo ? ` (${reviewResult.headers.BlackElo})` : ''}
-              </span>
-              <span className="font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-                {reviewResult.headers.Result}
-              </span>
-              {metaParts.length > 0 && <span className="text-slate-400">{metaParts.join(' • ')}</span>}
-            </div>
-
-            <div className="flex items-center gap-2 text-slate-400 min-w-0">
-              <span className="font-semibold text-slate-200 truncate">{reviewResult.openingName}</span>
-              {reviewResult.eco && (
-                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
-                  {reviewResult.eco}
-                </span>
-              )}
-              <button
-                onClick={() => setIsExportModalOpen(true)}
-                className="ml-1 p-1 hover:text-emerald-500 transition-colors cursor-pointer no-print"
-                title="Export Game Summary"
-                aria-label="Export game summary"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 2-Column Responsive Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Column: Board, EvalBar, Controls & Graph */}
-          <div className="lg:col-span-7 flex flex-col items-center gap-3 w-full min-w-0">
-            {/* Board + eval bar. Sticky on mobile so it stays visible while scrolling the move list. */}
-            <div className="sticky top-[53px] lg:static z-30 w-full max-w-[520px] flex items-stretch justify-center gap-2 sm:gap-3 py-1.5 bg-slate-950/95 lg:bg-transparent backdrop-blur-md lg:backdrop-blur-none">
-              <div className="shrink-0 flex">
-                <EvalBar evaluation={currentEval} orientation={boardOrientation} />
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <ChessBoard
-                  fen={currentFen}
-                  orientation={boardOrientation}
-                  lastMove={lastMoveHighlight}
-                  lastMoveClassification={currentMove?.classification}
-                  previousFen={currentMove?.fenBefore}
-                  bestMoveUci={currentEval?.bestMoveUci}
-                  showBestMoveArrow={showBestMoveArrow}
-                  onSwipeNext={() => userSelectPly(currentPly + 1)}
-                  onSwipePrev={() => userSelectPly(currentPly - 1)}
-                />
-              </div>
-            </div>
-
-            {/* Current Move Detail Banner */}
-            {currentMove && (
-              <div className="w-full max-w-[520px] p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors bg-slate-900 border-slate-800">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono font-bold text-sm">
-                    {currentMove.moveNumber}.{currentMove.turn === 'w' ? '' : '..'}
-                    {currentMove.san}
-                  </span>
-                  <ClassificationBadge classification={currentMove.classification} size="sm" />
+        {!reviewResult ? (
+          <HomeScreen onAnalyze={handleAnalyze} isAnalyzing={isAnalyzing} />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] gap-5 items-start">
+            {/* Board column */}
+            <div className="flex flex-col items-center gap-2 w-full min-w-0">
+              <div className="sticky top-14 lg:static z-30 w-full max-w-[560px] flex flex-col py-1 bg-slate-950/95 lg:bg-transparent backdrop-blur-md lg:backdrop-blur-none">
+                <div className="pl-[26px] sm:pl-8">
+                  <PlayerBar review={reviewResult} color={topColor} />
                 </div>
-                {showBestMoveHint && (
-                  <div className="text-[11px] text-slate-400 shrink-0">
-                    Best:{' '}
-                    <span className="font-mono font-semibold text-emerald-500">
-                      {currentMove.bestMoveSan}
-                    </span>
+                <div className="flex items-stretch gap-1.5 sm:gap-2">
+                  <div className="shrink-0 flex">
+                    <EvalBar evaluation={currentEval} orientation={boardOrientation} />
                   </div>
-                )}
+                  <div className="flex-1 min-w-0">
+                    <ChessBoard
+                      fen={currentFen}
+                      orientation={boardOrientation}
+                      lastMove={lastMoveHighlight}
+                      lastMoveClassification={currentMove?.classification}
+                      previousFen={currentMove?.fenBefore}
+                      bestMoveUci={currentEval?.bestMoveUci}
+                      showBestMoveArrow={showBestMoveArrow}
+                      onSwipeNext={() => userSelectPly(currentPly + 1)}
+                      onSwipePrev={() => userSelectPly(currentPly - 1)}
+                    />
+                  </div>
+                </div>
+                <div className="pl-[26px] sm:pl-8">
+                  <PlayerBar review={reviewResult} color={bottomColor} />
+                </div>
               </div>
-            )}
 
-            {/* Navigation Controls */}
-            {reviewResult && (
               <ReviewControls
                 currentPly={currentPly}
                 totalPlies={reviewResult.totalPlies}
                 onSelectPly={userSelectPly}
                 onAutoAdvance={selectPly}
                 orientation={boardOrientation}
-                onFlipOrientation={() =>
-                  setBoardOrientation((o) => (o === 'white' ? 'black' : 'white'))
-                }
+                onFlipOrientation={() => setBoardOrientation((o) => (o === 'white' ? 'black' : 'white'))}
                 showBestMoveArrow={showBestMoveArrow}
                 onToggleBestMoveArrow={() => setShowBestMoveArrow((v) => !v)}
                 isPlaying={isPlaying}
@@ -555,27 +470,97 @@ export default function App() {
                 onStopPlay={stopPlay}
                 keyboardEnabled={!isAnyModalOpen}
               />
-            )}
+            </div>
 
-            {/* Evaluation Graph */}
-            {reviewResult && (
-              <div className="w-full max-w-[520px]">
-                <EvalGraph
-                  evaluations={reviewResult.evaluations}
-                  moves={reviewResult.moves}
-                  currentPly={currentPly}
-                  onSelectPly={userSelectPly}
-                />
+            {/* Review panel */}
+            <div className="flex flex-col gap-3 w-full min-w-0">
+              {/* Game info */}
+              <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-bold text-sm text-slate-50 truncate" title={reviewResult.openingName}>
+                    {reviewResult.openingName}
+                  </h2>
+                  {reviewResult.eco && (
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0">
+                      {reviewResult.eco}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 truncate">
+                  {[reviewResult.headers.Result, reviewResult.headers.Event, dateText]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
               </div>
-            )}
-          </div>
 
-          {/* Right Column: Move List, Accuracy Stats & Key Moments Tabs */}
-          {reviewResult && (
-            <div className="lg:col-span-5 flex flex-col gap-3 w-full min-w-0">
+              {/* Current move explanation */}
+              <div
+                className="rounded-2xl bg-slate-900 border border-slate-800 p-4 min-h-[88px]"
+                aria-live="polite"
+              >
+                {currentMove && currentMeta ? (
+                  <div className="flex gap-3">
+                    <span
+                      className="w-9 h-9 rounded-full flex items-center justify-center text-white shrink-0"
+                      style={{ backgroundColor: currentMeta.color }}
+                    >
+                      <ClassificationIcon classification={currentMove.classification} className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="text-sm font-bold text-slate-50">
+                          <span className="font-mono">{currentMove.san}</span>{' '}
+                          <span style={{ color: currentMeta.color }}>{VERDICT[currentMove.classification] ?? `is ${currentMeta.label.toLowerCase()}`}</span>
+                        </p>
+                        {currentEval && (
+                          <span className="font-mono text-xs font-bold text-slate-300 shrink-0">
+                            {formatEvaluation(currentEval)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400">{currentMove.classificationReason}</p>
+                      {showBestMoveHint && (
+                        <p className="text-xs text-slate-300">
+                          Best was{' '}
+                          <button
+                            onClick={() => setShowBestMoveArrow(true)}
+                            className="font-mono font-semibold text-emerald-500 hover:underline cursor-pointer"
+                            title="Show the best move on the board"
+                          >
+                            {currentMove.bestMoveSan}
+                          </button>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400 space-y-1">
+                    <p className="text-sm font-bold text-slate-50">Ready to review</p>
+                    <p>
+                      Press ▶ or the → key to step through the game. White{' '}
+                      <span className="font-mono font-semibold text-slate-200">
+                        {reviewResult.white.accuracy.toFixed(1)}%
+                      </span>{' '}
+                      · Black{' '}
+                      <span className="font-mono font-semibold text-slate-200">
+                        {reviewResult.black.accuracy.toFixed(1)}%
+                      </span>{' '}
+                      accuracy.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <EvalGraph
+                evaluations={reviewResult.evaluations}
+                moves={reviewResult.moves}
+                currentPly={currentPly}
+                onSelectPly={userSelectPly}
+              />
+
               <div
                 role="tablist"
-                className="no-print flex rounded-xl p-1 border gap-1 text-xs transition-colors bg-slate-900 border-slate-800"
+                className="no-print flex rounded-xl p-1 border gap-1 text-xs bg-slate-900 border-slate-800"
               >
                 <button role="tab" aria-selected={activeTab === 'moves'} onClick={() => setActiveTab('moves')} className={tabClass('moves')}>
                   <ListOrdered className="w-3.5 h-3.5" />
@@ -583,15 +568,11 @@ export default function App() {
                 </button>
                 <button role="tab" aria-selected={activeTab === 'stats'} onClick={() => setActiveTab('stats')} className={tabClass('stats')}>
                   <BarChart3 className="w-3.5 h-3.5" />
-                  <span>
-                    <span className="hidden sm:inline">Accuracy & </span>Stats
-                  </span>
+                  <span>Report</span>
                 </button>
                 <button role="tab" aria-selected={activeTab === 'moments'} onClick={() => setActiveTab('moments')} className={tabClass('moments')}>
                   <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  <span>
-                    Key<span className="hidden sm:inline"> Moments</span>
-                  </span>
+                  <span>Key moments</span>
                 </button>
               </div>
 
@@ -603,62 +584,39 @@ export default function App() {
                   startEvaluation={reviewResult.evaluations[0]}
                 />
               )}
-
-              {activeTab === 'stats' && (
-                <div className="space-y-3">
-                  <PlayerStatsCard review={reviewResult} />
-                  <button
-                    onClick={() => setIsExportModalOpen(true)}
-                    className="no-print w-full py-2.5 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-slate-50 font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-                  >
-                    <Share2 className="w-4 h-4 text-emerald-500" />
-                    <span>Export & Share Game Summary</span>
-                  </button>
-                </div>
-              )}
-
+              {activeTab === 'stats' && <PlayerStatsCard review={reviewResult} />}
               {activeTab === 'moments' && (
                 <KeyMoments moves={reviewResult.moves} currentPly={currentPly} onSelectPly={userSelectPly} />
               )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </main>
 
-      {/* Footer */}
-      <footer className="mt-auto border-t py-4 px-4 text-center text-xs text-slate-500 transition-colors bg-slate-950 border-slate-800">
+      <footer className="mt-auto border-t py-4 px-4 text-xs text-slate-500 border-slate-800">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>Review Lens • Client-Side Post-Game Analysis • Stockfish GPLv3</span>
+          <span>Review Lens · free on-device game review · an approximation, not affiliated with Chess.com</span>
           <div className="flex items-center gap-3">
-            <button onClick={() => setIsAboutModalOpen(true)} className="hover:text-emerald-500 transition-colors cursor-pointer">
+            <button onClick={() => setIsPrivacyModalOpen(true)} className="flex items-center gap-1 hover:text-emerald-500 cursor-pointer">
+              <Shield className="w-3.5 h-3.5" /> Privacy
+            </button>
+            <button onClick={() => setIsAboutModalOpen(true)} className="hover:text-emerald-500 cursor-pointer">
               Stockfish GPLv3
             </button>
-            <span>•</span>
-            <button onClick={() => setIsPrivacyModalOpen(true)} className="hover:text-emerald-500 transition-colors cursor-pointer">
-              Privacy
-            </button>
-            <span>•</span>
-            <span className="text-amber-600">Approximation, not chess.com</span>
           </div>
         </div>
       </footer>
 
-      {/* Modals & Dialogs */}
       <ImportModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
-        onAnalyzePgn={handleAnalyzePgn}
+        onAnalyze={handleAnalyze}
         isAnalyzing={isAnalyzing}
       />
-
       <ExportModal isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} review={reviewResult} />
-
       <FirstRunNoticeModal isOpen={isFirstRunNoticeOpen} onAccept={handleAcceptFirstRunNotice} />
-
       <PrivacyPolicyModal isOpen={isPrivacyModalOpen} onClose={() => setIsPrivacyModalOpen(false)} />
-
       <AboutModal isOpen={isAboutModalOpen} onClose={() => setIsAboutModalOpen(false)} />
-
       <OfflineIndicator />
     </div>
   );
