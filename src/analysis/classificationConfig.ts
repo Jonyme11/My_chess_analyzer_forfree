@@ -9,8 +9,9 @@ export const ENGINE_CONFIG = {
   defaultDepth: 14, // Good balance of speed and accuracy on mobile browsers
   minDepth: 10,
   maxDepth: 20,
-  multiPv: 3, // MultiPV 3 allows detecting Great moves and evaluating alternative lines
-  hashMb: 32,
+  multiPv: 2, // Best + runner-up line: enough to detect Great moves (only lines 1-2 are used)
+  hashMb: 16, // Per engine; several engines run in parallel
+  maxParallelEngines: 4,
   threads: 1, // Single-threaded worker for mobile browser stability
 };
 

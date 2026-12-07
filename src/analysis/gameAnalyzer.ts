@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { stockfish, StockfishService } from '../engine/stockfishService';
+import { getEnginePool, stockfish, StockfishService } from '../engine/stockfishService';
 import { classifyMove } from './classification';
 import { ENGINE_CONFIG } from './classificationConfig';
 import {
@@ -33,6 +33,42 @@ export interface AnalyzeGameOptions {
   engine?: StockfishService;
   onProgress?: (progress: AnalysisProgress) => void;
   allowStudyOrUnfinished?: boolean;
+}
+
+/** Checkmate / draw positions are scored directly instead of asking the engine. */
+function terminalEvaluation(fen: string, ply: number, depth: number): PositionEvaluation | null {
+  try {
+    const chess = new Chess(fen);
+    if (chess.isCheckmate()) {
+      // The side to move is mated.
+      const isWhiteCheckmated = fen.split(' ')[1] === 'w';
+      return {
+        fen,
+        ply,
+        depth,
+        mate: 0,
+        scoreNormalizedWhite: isWhiteCheckmated ? -10000 : 10000,
+        winProbabilityWhite: isWhiteCheckmated ? 0 : 100,
+        winProbabilitySide: 0,
+        multiPvLines: [],
+      };
+    }
+    if (chess.isDraw()) {
+      return {
+        fen,
+        ply,
+        depth,
+        cp: 0,
+        scoreNormalizedWhite: 0,
+        winProbabilityWhite: 50,
+        winProbabilitySide: 50,
+        multiPvLines: [],
+      };
+    }
+  } catch {
+    // Not a parseable position; let the engine handle it.
+  }
+  return null;
 }
 
 /**
@@ -89,89 +125,92 @@ export async function analyzeGame(
     });
   }
 
-  // 2. Sequential Stockfish Evaluation
-  const evaluations: PositionEvaluation[] = [];
-  const evalCache = new Map<string, PositionEvaluation>();
-
-  for (let i = 0; i < fensToEvaluate.length; i++) {
-    // Check if this job was cancelled or replaced by a new job
-    if (engine.isCancelRequested() || currentJobId !== engine.getCurrentJobId()) {
-      onProgress?.({
-        currentPly: i,
-        totalPlies: fensToEvaluate.length,
-        percentage: Math.round((i / fensToEvaluate.length) * 100),
-        status: 'cancelled',
-        depth,
-      });
-      throw new Error('Analysis was cancelled.');
-    }
-
-    const item = fensToEvaluate[i];
-    const moveSan = i > 0 ? moves[i - 1].san : 'Starting position';
-
+  // 2. Stockfish evaluation, spread across several engines running in parallel.
+  const pool = options.engine ? [options.engine] : getEnginePool();
+  for (const helper of pool) if (helper !== engine) helper.resetCancel();
+  const isCancelled = () => engine.isCancelRequested() || currentJobId !== engine.getCurrentJobId();
+  const throwCancelled = (done: number): never => {
     onProgress?.({
-      currentPly: i,
+      currentPly: done,
       totalPlies: fensToEvaluate.length,
-      percentage: Math.max(1, Math.round((i / fensToEvaluate.length) * 92)),
-      status: 'evaluating',
-      currentMoveSan: moveSan,
+      percentage: Math.round((done / fensToEvaluate.length) * 100),
+      status: 'cancelled',
       depth,
     });
+    throw new Error('Analysis was cancelled.');
+  };
 
-    let evaluation: PositionEvaluation;
-    const fenKey = item.fen.split(' ').slice(0, 4).join(' ');
+  const slots: (PositionEvaluation | undefined)[] = new Array(fensToEvaluate.length);
+  const fenKeyOf = (fen: string) => fen.split(' ').slice(0, 4).join(' ');
+  type Job = { key: string; fen: string; ply: number };
+  const queue: Job[] = [];
+  const queuedKeys = new Set<string>();
 
-    // Fast short-circuit for checkmate positions to avoid engine hangs
-    let isTerminal = false;
-    try {
-      const testChess = new Chess(item.fen);
-      if (testChess.isCheckmate()) {
-        isTerminal = true;
-        const turn = item.fen.split(' ')[1];
-        // If it's White's turn and White is checkmated, Black won (White win% = 0, score = -9900)
-        // If it's Black's turn and Black is checkmated, White won (White win% = 100, score = +9900)
-        const isWhiteCheckmated = turn === 'w';
-        const scoreNormalizedWhite = isWhiteCheckmated ? -10000 : 10000;
-        const winProbabilityWhite = isWhiteCheckmated ? 0 : 100;
-        evaluation = {
-          fen: item.fen,
-          ply: item.ply,
-          depth,
-          mate: 0, // side to move is mated
-          scoreNormalizedWhite,
-          winProbabilityWhite,
-          winProbabilitySide: 0,
-          multiPvLines: [],
-        };
-      } else if (testChess.isDraw()) {
-        isTerminal = true;
-        evaluation = {
-          fen: item.fen,
-          ply: item.ply,
-          depth,
-          cp: 0,
-          scoreNormalizedWhite: 0,
-          winProbabilityWhite: 50,
-          winProbabilitySide: 50,
-          multiPvLines: [],
-        };
-      }
-    } catch {
-      // ignore
+  for (let i = 0; i < fensToEvaluate.length; i++) {
+    const item = fensToEvaluate[i];
+    const terminal = terminalEvaluation(item.fen, item.ply, depth);
+    if (terminal) {
+      slots[i] = terminal;
+      continue;
     }
-
-    if (!isTerminal) {
-      if (evalCache.has(fenKey)) {
-        const cached = evalCache.get(fenKey)!;
-        evaluation = { ...cached, ply: item.ply };
-      } else {
-        evaluation = await engine.evaluatePosition(item.fen, item.ply, depth);
-        evalCache.set(fenKey, evaluation);
-      }
+    const key = fenKeyOf(item.fen);
+    if (!queuedKeys.has(key)) {
+      queuedKeys.add(key);
+      queue.push({ key, fen: item.fen, ply: item.ply });
     }
-
-    evaluations.push(evaluation!);
   }
+
+  const results = new Map<string, PositionEvaluation>();
+  const totalJobs = queue.length;
+  const reportProgress = (lastPly?: number) => {
+    const done = results.size;
+    onProgress?.({
+      currentPly: Math.round((done / Math.max(1, totalJobs)) * fensToEvaluate.length),
+      totalPlies: fensToEvaluate.length,
+      percentage: Math.max(1, Math.round((done / Math.max(1, totalJobs)) * 92)),
+      status: 'evaluating',
+      currentMoveSan:
+        lastPly === undefined ? undefined : lastPly > 0 ? moves[lastPly - 1].san : 'Starting position',
+      depth,
+    });
+  };
+  reportProgress();
+
+  const runEngine = async (worker: StockfishService, isPrimary: boolean) => {
+    while (!isCancelled()) {
+      const job = queue.shift();
+      if (!job) return;
+      try {
+        results.set(job.key, await worker.evaluatePosition(job.fen, job.ply, depth));
+        reportProgress(job.ply);
+      } catch (err) {
+        if (isCancelled()) return;
+        // A helper engine that fails (e.g. low memory) hands its position back and retires.
+        if (!isPrimary) {
+          queue.unshift(job);
+          return;
+        }
+        throw err;
+      }
+    }
+  };
+
+  try {
+    await Promise.all(pool.map((worker, i) => runEngine(worker, i === 0)));
+    // Positions handed back by helpers that retired after the main engine finished.
+    await runEngine(engine, true);
+  } catch (err) {
+    for (const helper of pool) if (helper !== engine) helper.cancelAnalysis();
+    throw err;
+  }
+  if (isCancelled()) throwCancelled(results.size);
+
+  const evaluations: PositionEvaluation[] = fensToEvaluate.map((item, i) => {
+    if (slots[i]) return slots[i]!;
+    const evaluation = results.get(fenKeyOf(item.fen));
+    if (!evaluation) throw new Error(`Analysis failed: no evaluation for position ${item.ply}.`);
+    return { ...evaluation, ply: item.ply };
+  });
 
   // 3. Move Classification & Accuracy Calculation
   onProgress?.({
