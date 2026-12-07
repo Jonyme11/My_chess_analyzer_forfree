@@ -23,7 +23,7 @@
 ## ⚖️ Fair-Play & Privacy Constraints
 1. **Finished Games Only:** Ongoing games (PGN result `*`) are rejected to prevent any in-game unfair assistance. Users must explicitly confirm if analyzing a completed study or offline game.
 2. **No Automation or Live Scraping:** No live board scraping, no bot automation, and no communication with live game websockets.
-3. **No AI API Calls for Chess Eval:** All engine calculations are generated strictly by Stockfish WASM. No Gemini API or remote LLM is called for chess evaluations.
+3. **Stockfish Only:** All evaluations come from Stockfish running in your browser. No external service is called to evaluate positions.
 4. **Privacy Guaranteed:** All PGNs and game records remain strictly on your local device.
 
 ---

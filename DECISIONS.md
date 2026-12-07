@@ -9,7 +9,7 @@
 
 ## 1. Engine & Evaluation Architecture
 - **Engine:** Stockfish.js (single-threaded WebAssembly / JS fallback, GPLv3 licensed).
-- **Execution:** Runs 100% on-device inside a Web Worker. No game data, PGNs, or moves are sent to any remote server or AI service.
+- **Execution:** Runs 100% on-device inside a Web Worker. No game data, PGNs, or moves are sent to any remote server.
 - **Worker Fallback Strategy:** Attempts direct worker creation from local `/stockfish.js`. If browser sandbox restrictions or CSP block local worker scripts, falls back to fetching the script and instantiating via a `Blob` URL (`URL.createObjectURL(blob)`), with CDN fallback as safety.
 - **Default Depth:** Depth 14 on mobile devices (selectable from depth 10 to 20 in UI). Depth 14 provides an optimal balance between fast evaluation throughput on mobile processors and tactical precision.
 - **MultiPV:** Configured to `MultiPV 3`. This allows evaluating alternative lines to detect "Great" only-moves and calculate second-best win loss differences.
