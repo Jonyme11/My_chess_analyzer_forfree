@@ -1,50 +1,78 @@
 import React from 'react';
-import {
-  AlertTriangle,
-  BookOpen,
-  Check,
-  CheckCheck,
-  Crosshair,
-  Diamond,
-  HelpCircle,
-  Sparkles,
-  Star,
-  X,
-} from 'lucide-react';
 import { CLASSIFICATION_META } from '../analysis/classificationConfig';
 import { MoveClassification } from '../analysis/types';
 
-/** The glyph for a classification (shared by badges and the on-board marker). */
+/** Glyphs use the standard chess annotation symbols where one exists (!!, !, ?!, ?, ??). */
+const TEXT_GLYPHS: Partial<Record<MoveClassification, string>> = {
+  brilliant: '!!',
+  great: '!',
+  inaccuracy: '?!',
+  mistake: '?',
+  blunder: '??',
+};
+
+const Glyph: React.FC<{ classification: MoveClassification }> = ({ classification }) => {
+  const text = TEXT_GLYPHS[classification];
+  if (text) {
+    return (
+      <text
+        x="12"
+        y="12.5"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={text.length > 1 ? 11.5 : 14}
+        fontWeight={900}
+        fontFamily="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+        letterSpacing={text.length > 1 ? -0.6 : 0}
+        fill="#fff"
+      >
+        {text}
+      </text>
+    );
+  }
+  switch (classification) {
+    case 'best':
+      return (
+        <path
+          fill="#fff"
+          d="M12 5.4l1.95 4.1 4.5.55-3.3 3.1.85 4.45L12 15.4l-4 2.2.85-4.45-3.3-3.1 4.5-.55z"
+        />
+      );
+    case 'excellent':
+      return (
+        <path
+          fill="#fff"
+          d="M6.5 11h2.2v6.5H6.5zM9.7 17.5V11.2l2.6-4.4c.9-.2 1.7.5 1.6 1.4l-.4 2.3h3.4c.9 0 1.5.8 1.3 1.6l-1.2 4.4c-.2.6-.7 1-1.3 1z"
+        />
+      );
+    case 'good':
+      return <path fill="none" stroke="#fff" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" d="M7.5 12.4l3 3 6-6.2" />;
+    case 'book':
+      return (
+        <path
+          fill="#fff"
+          d="M5.8 7.6c2.1-.9 4.1-.8 5.6.4v9.3c-1.5-1-3.5-1.2-5.6-.4zM18.2 7.6c-2.1-.9-4.1-.8-5.6.4v9.3c1.5-1 3.5-1.2 5.6-.4z"
+        />
+      );
+    case 'miss':
+      return <path fill="none" stroke="#fff" strokeWidth={2.6} strokeLinecap="round" d="M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8" />;
+    default:
+      return null;
+  }
+};
+
+/** Round, solid-colour move-quality badge (used on the board, move list and report). */
 export const ClassificationIcon: React.FC<{ classification: MoveClassification; className?: string }> = ({
   classification,
-  className = 'w-3.5 h-3.5',
+  className = 'w-4 h-4',
 }) => {
   const meta = CLASSIFICATION_META[classification] || CLASSIFICATION_META.best;
-  const iconClass = className;
-  switch (meta.iconShape) {
-    case 'gem':
-      return <Diamond className={`${iconClass} fill-current`} />;
-    case 'sparkle':
-      return <Sparkles className={`${iconClass} fill-current`} />;
-    case 'star':
-      return <Star className={`${iconClass} fill-current`} />;
-    case 'double-check':
-      return <CheckCheck className={iconClass} />;
-    case 'check':
-      return <Check className={iconClass} />;
-    case 'book':
-      return <BookOpen className={iconClass} />;
-    case 'question':
-      return <HelpCircle className={iconClass} />;
-    case 'warning':
-      return <AlertTriangle className={iconClass} />;
-    case 'cross':
-      return <X className={`${iconClass} stroke-[3]`} />;
-    case 'target-miss':
-      return <Crosshair className={iconClass} />;
-    default:
-      return <Check className={iconClass} />;
-  }
+  return (
+    <svg viewBox="0 0 24 24" className={`shrink-0 ${className}`} role="img" aria-label={meta.label}>
+      <circle cx="12" cy="12" r="12" fill={meta.color} />
+      <Glyph classification={classification} />
+    </svg>
+  );
 };
 
 export interface ClassificationBadgeProps {
@@ -59,24 +87,14 @@ export const ClassificationBadge: React.FC<ClassificationBadgeProps> = ({
   size = 'md',
 }) => {
   const meta = CLASSIFICATION_META[classification] || CLASSIFICATION_META.best;
-
-  const iconSizes = {
-    sm: 'w-2.5 h-2.5',
-    md: 'w-3.5 h-3.5',
-    lg: 'w-4 h-4',
-  };
-
-  const iconClass = iconSizes[size];
-
+  const iconSize = { sm: 'w-4 h-4', md: 'w-5 h-5', lg: 'w-6 h-6' }[size];
   return (
     <span
-      className={`inline-flex items-center gap-1 font-semibold rounded-md border ${meta.badgeBg} ${
-        size === 'sm' ? 'px-1 py-0.2 text-[10px]' : 'px-1.5 py-0.5 text-xs'
-      }`}
+      className={`inline-flex items-center gap-1.5 font-semibold ${size === 'sm' ? 'text-xs' : 'text-sm'}`}
       title={`${meta.label}: ${meta.description}`}
     >
-      <ClassificationIcon classification={classification} className={iconClass} />
-      {showLabel && <span>{meta.label}</span>}
+      <ClassificationIcon classification={classification} className={iconSize} />
+      {showLabel && <span style={{ color: meta.color }}>{meta.label}</span>}
     </span>
   );
 };

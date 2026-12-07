@@ -49,47 +49,61 @@ export function calculateMoveAccuracy(winBefore: number, winAfter: number): numb
   return Math.min(100, Math.max(0, Math.round(raw * 10) / 10));
 }
 
+function standardDeviation(xs: number[]): number {
+  if (xs.length === 0) return 0;
+  const mean = xs.reduce((sum, x) => sum + x, 0) / xs.length;
+  return Math.sqrt(xs.reduce((sum, x) => sum + (x - mean) ** 2, 0) / xs.length);
+}
+
 /**
- * Combines volatility-weighted arithmetic mean and harmonic mean across all moves
- * to compute a player's overall game accuracy.
+ * Game accuracy for both players, following Lichess's published method:
+ * each move is weighted by how volatile the game was around it (standard deviation of
+ * White's win% over a sliding window), and the result is the average of that weighted mean
+ * and the plain harmonic mean. Errors made while the game is swinging count the most, and
+ * the harmonic mean keeps a few bad moves from being hidden by many easy ones.
  *
- * Volatility weight w_i = 1 - ((winBefore - 50) / 50)^2
- * Critical positions near 50% win chance receive high weight;
- * completely winning/losing positions receive lower weight.
+ * @param winPercentsWhite White's win% for every position, starting position first (moves + 1 values)
+ * @param moves each move's mover and its 0-100 move accuracy, in game order
  */
-export function calculateGameAccuracy(
-  moves: Array<{ accuracy: number; winBefore: number }>
-): number {
-  if (moves.length === 0) return 100;
-
-  let totalWeight = 0;
-  let weightedArithmeticSum = 0;
-  let weightedHarmonicSum = 0;
-
-  for (const m of moves) {
-    // Volatility weight: peaks at 1.0 when winBefore is 50%, with a floor of 0.15
-    // so endgame moves are still counted.
-    const normalizedDist = Math.abs(m.winBefore - 50) / 50; // 0 at 50%, 1 at 0% or 100%
-    const volatility = 1 - normalizedDist * normalizedDist;
-    const weight = Math.max(0.15, volatility);
-
-    totalWeight += weight;
-    weightedArithmeticSum += weight * m.accuracy;
-
-    // Harmonic term: penalizes blunders heavily (protect against divide by zero)
-    const safeAccuracy = Math.max(1, m.accuracy);
-    weightedHarmonicSum += weight / safeAccuracy;
+export function calculateGameAccuracies(
+  winPercentsWhite: number[],
+  moves: Array<{ turn: 'w' | 'b'; accuracy: number }>
+): { white: number; black: number } {
+  const n = moves.length;
+  const windowSize = Math.max(2, Math.min(8, Math.floor(n / 10)));
+  const windows: number[][] = [];
+  const firstWindow = winPercentsWhite.slice(0, windowSize);
+  for (let k = 0; k < Math.min(windowSize, winPercentsWhite.length) - 2; k++) windows.push(firstWindow);
+  if (winPercentsWhite.length <= windowSize) {
+    windows.push(winPercentsWhite);
+  } else {
+    for (let i = 0; i + windowSize <= winPercentsWhite.length; i++) {
+      windows.push(winPercentsWhite.slice(i, i + windowSize));
+    }
   }
+  const weights = windows.map((w) => Math.max(0.5, Math.min(12, standardDeviation(w))));
 
-  if (totalWeight <= 0) return 100;
+  const forColor = (color: 'w' | 'b'): number => {
+    let weightSum = 0;
+    let weightedSum = 0;
+    let inverseSum = 0;
+    let count = 0;
+    moves.forEach((m, i) => {
+      if (m.turn !== color) return;
+      const weight = weights[i] ?? 0.5;
+      weightSum += weight;
+      weightedSum += weight * m.accuracy;
+      inverseSum += 1 / Math.max(1, m.accuracy);
+      count++;
+    });
+    if (count === 0) return 100;
+    const weightedMean = weightedSum / weightSum;
+    const harmonicMean = count / inverseSum;
+    const combined = (weightedMean + harmonicMean) / 2;
+    return Math.min(100, Math.max(0, Math.round(combined * 10) / 10));
+  };
 
-  const arithmeticMean = weightedArithmeticSum / totalWeight;
-  const harmonicMean = totalWeight / weightedHarmonicSum;
-
-  // Lichess style blend: 65% volatility-weighted mean + 35% harmonic mean
-  const combined = 0.65 * arithmeticMean + 0.35 * harmonicMean;
-
-  return Math.min(100, Math.max(0, Math.round(combined * 10) / 10));
+  return { white: forColor('w'), black: forColor('b') };
 }
 
 /** Centipawn values are capped at +/-1000 for ACPL so mate scores don't explode the average. */
@@ -126,32 +140,35 @@ export function calculateAcpl(centipawnLosses: number[]): number {
   return Math.round((sum / centipawnLosses.length) * 10) / 10;
 }
 
+/** Accuracy -> rating anchor points, tuned so typical club-level games land near Chess.com's game ratings. */
+const RATING_CURVE: Array<[number, number]> = [
+  [0, 100],
+  [40, 250],
+  [50, 400],
+  [60, 650],
+  [67, 900],
+  [75, 1250],
+  [80, 1500],
+  [85, 1800],
+  [90, 2150],
+  [95, 2550],
+  [98, 2800],
+  [100, 3000],
+];
+
 /**
- * Heuristic performance rating estimate derived from accuracy and ACPL.
- * Clearly labeled as a rough estimate.
+ * Rough "played like" rating for one game, interpolated from accuracy.
+ * One game is a tiny sample, so this is only a ballpark figure.
  */
-export function estimatePerformanceRating(accuracy: number, acpl: number): number {
-  let baseRating: number;
-
-  if (accuracy >= 98) {
-    baseRating = 2500 + (accuracy - 98) * 125; // 2500 - 2750
-  } else if (accuracy >= 92) {
-    baseRating = 2100 + ((accuracy - 92) / 6) * 400; // 2100 - 2500
-  } else if (accuracy >= 84) {
-    baseRating = 1700 + ((accuracy - 84) / 8) * 400; // 1700 - 2100
-  } else if (accuracy >= 74) {
-    baseRating = 1300 + ((accuracy - 74) / 10) * 400; // 1300 - 1700
-  } else if (accuracy >= 62) {
-    baseRating = 900 + ((accuracy - 62) / 12) * 400; // 900 - 1300
-  } else if (accuracy >= 50) {
-    baseRating = 600 + ((accuracy - 50) / 12) * 300; // 600 - 900
-  } else {
-    baseRating = 400 + (accuracy / 50) * 200; // 400 - 600
+export function estimatePerformanceRating(accuracy: number): number {
+  const acc = Math.max(0, Math.min(100, accuracy));
+  for (let i = 1; i < RATING_CURVE.length; i++) {
+    const [a1, r1] = RATING_CURVE[i];
+    if (acc <= a1) {
+      const [a0, r0] = RATING_CURVE[i - 1];
+      const rating = r0 + ((acc - a0) / (a1 - a0)) * (r1 - r0);
+      return Math.round(rating / 10) * 10;
+    }
   }
-
-  // ACPL adjustment: low ACPL boosts rating, high ACPL dampens rating
-  const acplAdjustment = Math.max(-150, Math.min(150, (40 - acpl) * 2));
-  const finalRating = Math.round((baseRating + acplAdjustment) / 10) * 10;
-
-  return Math.min(2850, Math.max(400, finalRating));
+  return RATING_CURVE[RATING_CURVE.length - 1][1];
 }

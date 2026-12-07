@@ -128,6 +128,26 @@ export interface ClassificationContext {
   isStandardStart?: boolean;
 }
 
+/**
+ * Moves that are "only moves" but need no insight: escaping check, forced replies (1-2 legal moves)
+ * and grabbing a piece worth at least as much as the capturing piece.
+ */
+function isObviousMove(fenBefore: string, from: string, captured?: string): boolean {
+  try {
+    const chess = new Chess(fenBefore);
+    // Escaping check is forced; finding the one safe square isn't a "great" discovery.
+    if (chess.inCheck() || chess.moves().length <= 2) return true;
+    if (captured) {
+      const mover = chess.get(from as Square);
+      const moverValue = mover ? PIECE_VALUES[mover.type] ?? 0 : 0;
+      if ((PIECE_VALUES[captured] ?? 0) >= moverValue) return true;
+    }
+  } catch {
+    // Unparseable position: don't treat it as obvious.
+  }
+  return false;
+}
+
 export function classifyMove(ctx: ClassificationContext): {
   classification: MoveClassification;
   reason: string;
@@ -165,6 +185,7 @@ export function classifyMove(ctx: ClassificationContext): {
 
   // MultiPV comparison for Great move
   let secondBestWinGap: number | undefined;
+  let secondBestWin: number | undefined;
   if (evalBefore.multiPvLines && evalBefore.multiPvLines.length >= 2) {
     const line1 = evalBefore.multiPvLines[0];
     const line2 = evalBefore.multiPvLines[1];
@@ -172,6 +193,7 @@ export function classifyMove(ctx: ClassificationContext): {
     const win1 = turn === 'w' ? line1.winProbabilityWhite : 100 - line1.winProbabilityWhite;
     const win2 = turn === 'w' ? line2.winProbabilityWhite : 100 - line2.winProbabilityWhite;
     secondBestWinGap = Math.max(0, win1 - win2);
+    secondBestWin = win2;
   }
 
   // 2. Brilliant Move
@@ -223,7 +245,12 @@ export function classifyMove(ctx: ClassificationContext): {
     !isTrivialRecapture(prevMove, { to, captured, san }) &&
     winLoss <= CLASSIFICATION_THRESHOLDS.greatMoveMaxLoss &&
     secondBestWinGap !== undefined &&
-    secondBestWinGap >= CLASSIFICATION_THRESHOLDS.greatMoveRunnerUpGap
+    secondBestWinGap >= CLASSIFICATION_THRESHOLDS.greatMoveRunnerUpGap &&
+    secondBestWin !== undefined &&
+    secondBestWin < CLASSIFICATION_THRESHOLDS.greatRunnerUpMaxWin &&
+    winBefore >= CLASSIFICATION_THRESHOLDS.greatMinWinBefore &&
+    winBefore <= CLASSIFICATION_THRESHOLDS.greatMaxWinBefore &&
+    !isObviousMove(fenBefore, from, captured)
   ) {
     return {
       classification: 'great',

@@ -23,6 +23,7 @@ import { ClassificationIcon } from './components/ClassificationBadge';
 import { EvalBar } from './components/EvalBar';
 import { EvalGraph } from './components/EvalGraph';
 import { ExportModal } from './components/ExportModal';
+import { GameReport } from './components/GameReport';
 import { FirstRunNoticeModal } from './components/FirstRunNoticeModal';
 import { AnalyzeRequest } from './components/GameImporter';
 import { HomeScreen } from './components/HomeScreen';
@@ -30,7 +31,6 @@ import { ImportModal } from './components/ImportModal';
 import { KeyMoments } from './components/KeyMoments';
 import { MoveList } from './components/MoveList';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { PlayerStatsCard } from './components/PlayerStatsCard';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReviewControls } from './components/ReviewControls';
@@ -120,7 +120,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [engineStatus, setEngineStatus] = useState<EngineStatus>(stockfish.getStatus());
   const [engineError, setEngineError] = useState<string | null>(stockfish.getLastError());
-  const [activeTab, setActiveTab] = useState<'moves' | 'stats' | 'moments'>('moves');
+  const [activeTab, setActiveTab] = useState<'report' | 'moves' | 'moments'>('report');
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress | null>(null);
@@ -186,7 +186,7 @@ export default function App() {
       setCurrentPly(0);
       setBoardOrientation(orientation ?? 'white');
       setShowBestMoveArrow(false);
-      setActiveTab('moves');
+      setActiveTab('report');
       window.scrollTo({ top: 0 });
     } catch (err: unknown) {
       if (analysisRunRef.current !== runId) return;
@@ -229,6 +229,7 @@ export default function App() {
   const userSelectPly = useCallback(
     (ply: number) => {
       setIsPlaying(false);
+      setActiveTab((tab) => (tab === 'report' ? 'moves' : tab));
       selectPly(ply);
     },
     [selectPly]
@@ -237,6 +238,7 @@ export default function App() {
   const stopPlay = useCallback(() => setIsPlaying(false), []);
   const togglePlay = useCallback(() => {
     if (!isPlaying && currentPly >= totalPlies) setCurrentPly(0);
+    if (!isPlaying) setActiveTab((tab) => (tab === 'report' ? 'moves' : tab));
     setIsPlaying(!isPlaying);
   }, [isPlaying, currentPly, totalPlies]);
 
@@ -263,6 +265,15 @@ export default function App() {
     `flex-1 py-2 px-2 rounded-lg font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
       activeTab === tab ? 'bg-slate-800 text-slate-50 shadow-xs' : 'text-slate-400 hover:text-slate-200'
     }`;
+
+  const evalGraph = reviewResult ? (
+    <EvalGraph
+      evaluations={reviewResult.evaluations}
+      moves={reviewResult.moves}
+      currentPly={currentPly}
+      onSelectPly={userSelectPly}
+    />
+  ) : null;
 
   const topColor = boardOrientation === 'white' ? 'black' : 'white';
   const bottomColor = boardOrientation;
@@ -472,103 +483,19 @@ export default function App() {
               />
             </div>
 
-            {/* Review panel */}
-            <div className="flex flex-col gap-3 w-full min-w-0">
-              {/* Game info */}
-              <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-bold text-sm text-slate-50 truncate" title={reviewResult.openingName}>
-                    {reviewResult.openingName}
-                  </h2>
-                  {reviewResult.eco && (
-                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0">
-                      {reviewResult.eco}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-400 truncate">
-                  {[reviewResult.headers.Result, reviewResult.headers.Event, dateText]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-              </div>
-
-              {/* Current move explanation */}
-              <div
-                className="rounded-2xl bg-slate-900 border border-slate-800 p-4 min-h-[88px]"
-                aria-live="polite"
-              >
-                {currentMove && currentMeta ? (
-                  <div className="flex gap-3">
-                    <span
-                      className="w-9 h-9 rounded-full flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: currentMeta.color }}
-                    >
-                      <ClassificationIcon classification={currentMove.classification} className="w-5 h-5" />
-                    </span>
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <p className="text-sm font-bold text-slate-50">
-                          <span className="font-mono">{currentMove.san}</span>{' '}
-                          <span style={{ color: currentMeta.color }}>{VERDICT[currentMove.classification] ?? `is ${currentMeta.label.toLowerCase()}`}</span>
-                        </p>
-                        {currentEval && (
-                          <span className="font-mono text-xs font-bold text-slate-300 shrink-0">
-                            {formatEvaluation(currentEval)}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-400">{currentMove.classificationReason}</p>
-                      {showBestMoveHint && (
-                        <p className="text-xs text-slate-300">
-                          Best was{' '}
-                          <button
-                            onClick={() => setShowBestMoveArrow(true)}
-                            className="font-mono font-semibold text-emerald-500 hover:underline cursor-pointer"
-                            title="Show the best move on the board"
-                          >
-                            {currentMove.bestMoveSan}
-                          </button>
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-xs text-slate-400 space-y-1">
-                    <p className="text-sm font-bold text-slate-50">Ready to review</p>
-                    <p>
-                      Press ▶ or the → key to step through the game. White{' '}
-                      <span className="font-mono font-semibold text-slate-200">
-                        {reviewResult.white.accuracy.toFixed(1)}%
-                      </span>{' '}
-                      · Black{' '}
-                      <span className="font-mono font-semibold text-slate-200">
-                        {reviewResult.black.accuracy.toFixed(1)}%
-                      </span>{' '}
-                      accuracy.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <EvalGraph
-                evaluations={reviewResult.evaluations}
-                moves={reviewResult.moves}
-                currentPly={currentPly}
-                onSelectPly={userSelectPly}
-              />
-
+            {/* Review panel: the report comes first (and above the board on phones) */}
+            <div className={`flex flex-col gap-3 w-full min-w-0 ${activeTab === 'report' ? 'order-first lg:order-none' : ''}`}>
               <div
                 role="tablist"
                 className="no-print flex rounded-xl p-1 border gap-1 text-xs bg-slate-900 border-slate-800"
               >
+                <button role="tab" aria-selected={activeTab === 'report'} onClick={() => setActiveTab('report')} className={tabClass('report')}>
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  <span>Report</span>
+                </button>
                 <button role="tab" aria-selected={activeTab === 'moves'} onClick={() => setActiveTab('moves')} className={tabClass('moves')}>
                   <ListOrdered className="w-3.5 h-3.5" />
                   <span>Moves</span>
-                </button>
-                <button role="tab" aria-selected={activeTab === 'stats'} onClick={() => setActiveTab('stats')} className={tabClass('stats')}>
-                  <BarChart3 className="w-3.5 h-3.5" />
-                  <span>Report</span>
                 </button>
                 <button role="tab" aria-selected={activeTab === 'moments'} onClick={() => setActiveTab('moments')} className={tabClass('moments')}>
                   <Sparkles className="w-3.5 h-3.5 text-amber-400" />
@@ -576,17 +503,102 @@ export default function App() {
                 </button>
               </div>
 
-              {activeTab === 'moves' && (
-                <MoveList
-                  moves={reviewResult.moves}
-                  currentPly={currentPly}
-                  onSelectPly={userSelectPly}
-                  startEvaluation={reviewResult.evaluations[0]}
+              {activeTab === 'report' ? (
+                <GameReport
+                  review={reviewResult}
+                  onStartReview={() => {
+                    setActiveTab('moves');
+                    userSelectPly(1);
+                  }}
+                  graph={evalGraph}
                 />
-              )}
-              {activeTab === 'stats' && <PlayerStatsCard review={reviewResult} />}
-              {activeTab === 'moments' && (
-                <KeyMoments moves={reviewResult.moves} currentPly={currentPly} onSelectPly={userSelectPly} />
+              ) : (
+                <>
+                  {/* Current move explanation */}
+                  <div
+                    className="rounded-2xl bg-slate-900 border border-slate-800 p-4 min-h-[88px]"
+                    aria-live="polite"
+                  >
+                    {currentMove && currentMeta ? (
+                      <div className="flex gap-3">
+                        <ClassificationIcon classification={currentMove.classification} className="w-9 h-9" />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <p className="text-sm font-bold text-slate-50">
+                              <span className="font-mono">{currentMove.san}</span>{' '}
+                              <span style={{ color: currentMeta.color }}>{VERDICT[currentMove.classification] ?? `is ${currentMeta.label.toLowerCase()}`}</span>
+                            </p>
+                            {currentEval && (
+                              <span className="font-mono text-xs font-bold text-slate-300 shrink-0">
+                                {formatEvaluation(currentEval)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-400">{currentMove.classificationReason}</p>
+                          {showBestMoveHint && (
+                            <p className="text-xs text-slate-300">
+                              Best was{' '}
+                              <button
+                                onClick={() => setShowBestMoveArrow(true)}
+                                className="font-mono font-semibold text-emerald-500 hover:underline cursor-pointer"
+                                title="Show the best move on the board"
+                              >
+                                {currentMove.bestMoveSan}
+                              </button>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-400 space-y-1">
+                        <p className="text-sm font-bold text-slate-50">Ready to review</p>
+                        <p>
+                          Press ▶ or the → key to step through the game. White{' '}
+                          <span className="font-mono font-semibold text-slate-200">
+                            {reviewResult.white.accuracy.toFixed(1)}%
+                          </span>{' '}
+                          · Black{' '}
+                          <span className="font-mono font-semibold text-slate-200">
+                            {reviewResult.black.accuracy.toFixed(1)}%
+                          </span>{' '}
+                          accuracy.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {evalGraph}
+                  {activeTab === 'moves' && (
+                    <MoveList
+                      moves={reviewResult.moves}
+                      currentPly={currentPly}
+                      onSelectPly={userSelectPly}
+                      startEvaluation={reviewResult.evaluations[0]}
+                    />
+                  )}
+                  {activeTab === 'moments' && (
+                    <KeyMoments moves={reviewResult.moves} currentPly={currentPly} onSelectPly={userSelectPly} />
+                  )}
+                  {/* Game info */}
+                  <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="font-bold text-sm text-slate-50 truncate" title={reviewResult.openingName}>
+                        {reviewResult.openingName}
+                      </h2>
+                      {reviewResult.eco && (
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0">
+                          {reviewResult.eco}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-400 truncate">
+                      {[reviewResult.headers.Result, reviewResult.headers.Event, dateText]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+
+                </>
               )}
             </div>
           </div>

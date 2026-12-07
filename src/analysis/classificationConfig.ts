@@ -6,7 +6,7 @@
  */
 
 export const ENGINE_CONFIG = {
-  defaultDepth: 14, // Good balance of speed and accuracy on mobile browsers
+  defaultDepth: 16, // Good balance of speed and accuracy on mobile browsers
   minDepth: 10,
   maxDepth: 20,
   multiPv: 2, // Best + runner-up line: enough to detect Great moves (only lines 1-2 are used)
@@ -50,7 +50,11 @@ export const CLASSIFICATION_THRESHOLDS = {
   // Great move (Only move finding):
   // 1st engine move loss <= 1.0%, but the 2nd best move is significantly worse (>= 10 win% worse)
   greatMoveMaxLoss: 1.0,
-  greatMoveRunnerUpGap: 10.0, // MultiPV 2 is at least 10 win% worse
+  greatMoveRunnerUpGap: 20.0, // the 2nd best move is at least 20 win% worse...
+  greatRunnerUpMaxWin: 45.0, // ...and would leave the mover worse off (below 45% win chance)
+  // Only in games that are still undecided: no "great" moves in already won/lost positions.
+  greatMinWinBefore: 15.0,
+  greatMaxWinBefore: 85.0,
 
   // Brilliant move:
   // - Near top move (loss <= 1.5%)
@@ -76,70 +80,70 @@ export const PIECE_VALUES: Record<string, number> = {
 export const CLASSIFICATION_META = {
   book: {
     label: 'Book',
-    color: '#a855f7', // purple
+    color: '#a88865',
     badgeBg: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
     description: 'Standard opening book theory',
     iconShape: 'book',
   },
   brilliant: {
     label: 'Brilliant',
-    color: '#06b6d4', // cyan
+    color: '#1baaa6',
     badgeBg: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40 shadow-cyan-500/20',
     description: 'A stellar piece sacrifice that improves or maintains the advantage',
     iconShape: 'gem',
   },
   great: {
     label: 'Great',
-    color: '#0ea5e9', // sky blue
+    color: '#5b8bb4',
     badgeBg: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
     description: 'The only winning or saving move in a complex position',
     iconShape: 'sparkle',
   },
   best: {
     label: 'Best',
-    color: '#10b981', // emerald
+    color: '#81b64c',
     badgeBg: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     description: 'Top engine recommendation',
     iconShape: 'star',
   },
   excellent: {
     label: 'Excellent',
-    color: '#22c55e', // green
+    color: '#96bc4b',
     badgeBg: 'bg-green-500/15 text-green-400 border-green-500/30',
     description: 'Almost as good as the best move',
     iconShape: 'double-check',
   },
   good: {
     label: 'Good',
-    color: '#84cc16', // lime
+    color: '#8fa982',
     badgeBg: 'bg-lime-500/15 text-lime-400 border-lime-500/30',
     description: 'A solid, playable move that keeps the position in check',
     iconShape: 'check',
   },
   inaccuracy: {
     label: 'Inaccuracy',
-    color: '#eab308', // yellow
+    color: '#f0c15c',
     badgeBg: 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30',
     description: 'Slightly sub-optimal move (5-10% win loss)',
     iconShape: 'question',
   },
   mistake: {
     label: 'Mistake',
-    color: '#f97316', // orange
+    color: '#e58f2a',
     badgeBg: 'bg-orange-500/15 text-orange-400 border-orange-500/30',
     description: 'Gives up a noticeable advantage (10-20% win loss)',
     iconShape: 'warning',
   },
   miss: {
     label: 'Miss',
-    color: '#ec4899', // pink/magenta
+    color: '#ee6b55',
     badgeBg: 'bg-pink-500/15 text-pink-400 border-pink-500/30',
     description: 'Missed a winning tactical chance after opponent erred',
     iconShape: 'target-miss',
   },
   blunder: {
     label: 'Blunder',
-    color: '#ef4444', // red
+    color: '#ca3431',
     badgeBg: 'bg-red-500/15 text-red-400 border-red-500/30',
     description: 'A severe mistake that drastically shifts the game (20%+ win loss)',
     iconShape: 'cross',

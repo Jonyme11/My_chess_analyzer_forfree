@@ -36,17 +36,18 @@ export interface GameImporterProps {
 type Tab = 'chesscom' | 'paste' | 'upload' | 'samples';
 
 const USERNAME_KEY = 'review_lens_chesscom_user';
-const DEPTH_KEY = 'review_lens_depth';
+// v2: the defaults changed, so older saved choices are not reused.
+const DEPTH_KEY = 'review_lens_depth_v2';
 
 const DEPTH_OPTIONS = [
-  { value: 10, label: 'Fast', hint: 'quick overview' },
-  { value: 14, label: 'Balanced', hint: 'recommended' },
-  { value: 18, label: 'Deep', hint: 'slower, more precise' },
+  { value: 12, label: 'Fast', hint: 'quick overview' },
+  { value: 16, label: 'Balanced', hint: 'recommended' },
+  { value: 20, label: 'Deep', hint: 'slowest, most precise' },
 ];
 
 function readDepth(): number {
   const saved = parseInt(readStorage(DEPTH_KEY) || '', 10);
-  return [10, 12, 14, 16, 18, 20].includes(saved) ? saved : 14;
+  return [12, 16, 20].includes(saved) ? saved : 16;
 }
 
 function monthLabel(archiveUrl?: string): string {
