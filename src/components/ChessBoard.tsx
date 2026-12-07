@@ -268,16 +268,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 {isMoveTarget && markerMeta && lastMoveClassification && (
                   <span
                     key={`marker-${fen}`}
-                    className="move-marker absolute w-[44%] h-[44%] rounded-full flex items-center justify-center text-white shadow-md ring-2 ring-white/90 pointer-events-none z-10"
+                    className="move-marker absolute w-[44%] h-[44%] rounded-full shadow-md pointer-events-none z-10"
                     style={{
-                      backgroundColor: markerMeta.color,
                       // Overhang the corner like chess.com, except at the board edge where it would be clipped.
                       top: rIdx === 0 ? '2%' : '-14%',
                       right: fIdx === 7 ? '2%' : '-14%',
                     }}
                     title={markerMeta.label}
                   >
-                    <ClassificationIcon classification={lastMoveClassification} className="w-[62%] h-[62%]" />
+                    <ClassificationIcon classification={lastMoveClassification} className="w-full h-full" />
                   </span>
                 )}
               </div>

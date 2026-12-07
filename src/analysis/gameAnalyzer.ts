@@ -5,7 +5,7 @@ import { ENGINE_CONFIG } from './classificationConfig';
 import {
   calculateAcpl,
   capCentipawns,
-  calculateGameAccuracy,
+  calculateGameAccuracies,
   calculateMoveAccuracy,
   estimatePerformanceRating,
 } from './math';
@@ -367,18 +367,16 @@ export async function analyzeGame(
   const whiteCounts = countClassifications(whiteMoves);
   const blackCounts = countClassifications(blackMoves);
 
-  const whiteAccuracy = calculateGameAccuracy(
-    whiteMoves.map((m) => ({ accuracy: m.accuracy, winBefore: m.winBefore }))
-  );
-  const blackAccuracy = calculateGameAccuracy(
-    blackMoves.map((m) => ({ accuracy: m.accuracy, winBefore: m.winBefore }))
+  const { white: whiteAccuracy, black: blackAccuracy } = calculateGameAccuracies(
+    evaluations.map((e) => e.winProbabilityWhite),
+    analyzedMoves.map((m) => ({ turn: m.turn, accuracy: m.accuracy }))
   );
 
   const whiteAcpl = calculateAcpl(whiteMoves.map((m) => m.centipawnLoss));
   const blackAcpl = calculateAcpl(blackMoves.map((m) => m.centipawnLoss));
 
-  const whiteEstimatedRating = estimatePerformanceRating(whiteAccuracy, whiteAcpl);
-  const blackEstimatedRating = estimatePerformanceRating(blackAccuracy, blackAcpl);
+  const whiteEstimatedRating = estimatePerformanceRating(whiteAccuracy);
+  const blackEstimatedRating = estimatePerformanceRating(blackAccuracy);
 
   const whiteStats: PlayerStats = {
     accuracy: whiteAccuracy,

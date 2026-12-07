@@ -6,7 +6,7 @@ import {
 } from '../classification';
 import {
   calculateAcpl,
-  calculateGameAccuracy,
+  calculateGameAccuracies,
   calculateMoveAccuracy,
   centipawnsToWinProbability,
   estimatePerformanceRating,
@@ -68,34 +68,30 @@ describe('Chess Review Lens - Analysis Pipeline Math', () => {
   });
 
   it('calculates game accuracy with volatility and harmonic weighting', () => {
-    const perfectMoves = [
-      { accuracy: 100, winBefore: 50 },
-      { accuracy: 100, winBefore: 55 },
-      { accuracy: 100, winBefore: 60 },
-    ];
-    expect(calculateGameAccuracy(perfectMoves)).toBe(100);
+    const steady = [50, 52, 50, 51, 50, 52, 50];
+    const perfect = calculateGameAccuracies(
+      steady,
+      steady.slice(1).map((_, i) => ({ turn: i % 2 === 0 ? ('w' as const) : ('b' as const), accuracy: 100 }))
+    );
+    expect(perfect).toEqual({ white: 100, black: 100 });
 
-    const blunderedGame = [
-      { accuracy: 100, winBefore: 50 },
-      { accuracy: 95, winBefore: 52 },
-      { accuracy: 10, winBefore: 55 }, // 1 massive blunder in contested position
-      { accuracy: 90, winBefore: 30 },
-    ];
-    const acc = calculateGameAccuracy(blunderedGame);
-    // Harmonic penalty should bring accuracy down significantly
-    expect(acc).toBeLessThan(75);
+    // White blunders once in an otherwise clean game.
+    const swing = [50, 52, 50, 15, 18, 14, 16, 12, 14, 10, 12];
+    const accs = [100, 98, 15, 100, 98, 100, 95, 100, 97, 100];
+    const result = calculateGameAccuracies(
+      swing,
+      accs.map((accuracy, i) => ({ turn: i % 2 === 0 ? ('w' as const) : ('b' as const), accuracy }))
+    );
+    expect(result.white).toBeLessThan(70);
+    expect(result.black).toBeGreaterThan(95);
   });
 
-  it('estimates performance rating based on accuracy and ACPL', () => {
-    const grandmaster = estimatePerformanceRating(98.5, 8);
-    expect(grandmaster).toBeGreaterThan(2500);
-
-    const intermediate = estimatePerformanceRating(82, 35);
-    expect(intermediate).toBeGreaterThan(1500);
-    expect(intermediate).toBeLessThan(1900);
-
-    const beginner = estimatePerformanceRating(55, 95);
-    expect(beginner).toBeLessThan(1000);
+  it('estimates performance rating from accuracy', () => {
+    expect(estimatePerformanceRating(98.5)).toBeGreaterThan(2700);
+    expect(estimatePerformanceRating(67)).toBe(900);
+    expect(estimatePerformanceRating(82)).toBeGreaterThan(1500);
+    expect(estimatePerformanceRating(82)).toBeLessThan(1700);
+    expect(estimatePerformanceRating(55)).toBeLessThan(600);
   });
 });
 
@@ -226,7 +222,7 @@ describe('Classification Rules & Sacrifices', () => {
     expect(missRes.classification).toBe('miss');
   });
 
-  it('classifies Great move when second-best line is >= 10% worse', () => {
+  it('classifies Great only when every other move would leave the mover worse off', () => {
     const dummyEval: PositionEvaluation = {
       fen: '8/8/8/8/8/8/8/8 w - - 0 1',
       ply: 20,
@@ -237,13 +233,13 @@ describe('Classification Rules & Sacrifices', () => {
       bestMoveUci: 'd4d5',
       multiPvLines: [
         { multipv: 1, depth: 14, scoreNormalizedWhite: 150, winProbabilityWhite: 65, pv: ['d4d5'], uci: 'd4d5' },
-        { multipv: 2, depth: 14, scoreNormalizedWhite: -50, winProbabilityWhite: 45, pv: ['c2c3'], uci: 'c2c3' },
+        { multipv: 2, depth: 14, scoreNormalizedWhite: -110, winProbabilityWhite: 40, pv: ['c2c3'], uci: 'c2c3' },
       ],
     };
 
-    const res = classifyMove({
+    const ctx: Parameters<typeof classifyMove>[0] = {
       ply: 20,
-      turn: 'w',
+      turn: 'w' as const,
       san: 'd5',
       uci: 'd4d5',
       from: 'd4',
@@ -257,9 +253,20 @@ describe('Classification Rules & Sacrifices', () => {
       winLoss: 0,
       allMovesSoFar: ['a3', 'a6', 'h3', 'h6', 'b3', 'b6', 'g3', 'g6', 'c3', 'c6', 'd4', 'd5'],
       prevMove: null,
-    });
-
+    };
+    const res = classifyMove(ctx);
     expect(res.classification).toBe('great');
+
+    // Runner-up still keeps a comfortable game: just "best", not "great".
+    const comfortable: PositionEvaluation = {
+      ...dummyEval,
+      winProbabilityWhite: 85,
+      multiPvLines: [
+        { ...dummyEval.multiPvLines[0], winProbabilityWhite: 85 },
+        { ...dummyEval.multiPvLines[1], winProbabilityWhite: 62 },
+      ],
+    };
+    expect(classifyMove({ ...ctx, evalBefore: comfortable, winBefore: 85, winAfter: 85 }).classification).toBe('best');
   });
 });
 
@@ -407,7 +414,7 @@ describe('Regression tests for engine parsing, parser and classification fixes',
       bestMoveUci: 'd4d5',
       multiPvLines: [
         { multipv: 1, depth: 14, scoreNormalizedWhite: 150, winProbabilityWhite: 65, pv: ['d4d5'], uci: 'd4d5' },
-        { multipv: 2, depth: 14, scoreNormalizedWhite: -50, winProbabilityWhite: 45, pv: ['c2c3'], uci: 'c2c3' },
+        { multipv: 2, depth: 14, scoreNormalizedWhite: -110, winProbabilityWhite: 40, pv: ['c2c3'], uci: 'c2c3' },
       ],
     };
     const res = classifyMove({
